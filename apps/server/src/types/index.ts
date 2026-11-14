@@ -2,6 +2,7 @@ import type {
   BrotherMachineData,
   FanucMachineData,
   HaasMachineData,
+  HeidenhainMachineData,
   MachineType,
   MachineUpdate,
   MacroConfig,
@@ -30,6 +31,8 @@ export type {
   FTPTreeNode,
   HaasMachineData,
   HaasMachineUpdate,
+  HeidenhainMachineData,
+  HeidenhainMachineUpdate,
   MachineData,
   MachineType,
   MacroConfig,
@@ -101,6 +104,11 @@ export interface SiemensMachineConfig extends BaseMachineConfig {
   opcuaServerThumbprint?: string;
   /** R parameters to read: location 5 is R5 */
   macros?: MacroConfig[];
+}
+
+export interface HeidenhainMachineConfig extends BaseMachineConfig {
+  /** The LSV2 port, 19000 on every control */
+  lsv2Port?: number;
 }
 
 // ============================================
@@ -181,6 +189,12 @@ export interface SiemensMachineStatus extends BaseMachineStatus {
   /** Set while a user logs in with Security None (F-11, D6). Chatter still connects and saves the settings. */
   opcuaSecurityWarning?: string;
   data: SiemensMachineData;
+}
+
+export interface HeidenhainMachineStatus extends BaseMachineStatus {
+  type: 'heidenhain';
+  lsv2Port: number;
+  data: HeidenhainMachineData;
 }
 
 // ============================================

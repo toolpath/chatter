@@ -6,7 +6,7 @@ import type { PollTimings } from './pollTimings.js';
 // ============================================
 
 // MachineType is a string to allow easy extension for new machine types
-// Known types: 'brother', 'haas', 'mtconnect', 'fanuc', 'siemens'
+// Known types: 'brother', 'haas', 'mtconnect', 'fanuc', 'siemens', 'heidenhain'
 export type MachineType = string;
 
 // Base machine interface - all machine types have these properties
@@ -269,6 +269,42 @@ export interface SiemensMachineUpdate {
   ftpPassword?: string;
   /** R parameters: location 5 is R5 */
   macros?: MacroConfig[];
+}
+
+// ============================================
+// HEIDENHAIN TNC Machine Types
+// ============================================
+
+export interface HeidenhainMachineData extends MachineData {
+  /** The program status: STARTED, STOPPED, FINISHED, CANCELLED, INTERRUPTED, ERROR, ERROR_CLEARED or IDLE */
+  programStatus?: string;
+  /** The program that runs now: the main program, or one it called (CALL PGM) */
+  currentProgram?: string;
+  /** The block number in the current program */
+  line?: number;
+  /** The overrides, in percent */
+  feedOverride?: number;
+  spindleOverride?: number;
+  rapidOverride?: number;
+  /** The control model, for example TNC640 */
+  control?: string;
+  /** The NC software number, for example 340595 10 SP2 */
+  ncSoftware?: string;
+}
+
+export interface HeidenhainMachine extends BaseMachine {
+  type: 'heidenhain';
+  lsv2Port: number;
+  data: HeidenhainMachineData;
+}
+
+export interface HeidenhainMachineUpdate {
+  name?: string;
+  host?: string;
+  lsv2Port?: number;
+  ftpPort?: number;
+  ftpUser?: string;
+  ftpPassword?: string;
 }
 
 // ============================================

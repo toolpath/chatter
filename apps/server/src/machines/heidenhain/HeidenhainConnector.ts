@@ -1,0 +1,238 @@
+import { DEFAULT_LSV2_PORT } from '@local-chatter/shared';
+import { BaseMachineConnector, errorMessage } from '../BaseMachineConnector.js';
+import type {
+  HeidenhainMachineConfig,
+  HeidenhainMachineData,
+  HeidenhainMachineStatus,
+  MachineDataSnapshot,
+  MachineType,
+} from '../../types/index.js';
+import { executionOf, programFinished } from './heidenhainValues.js';
+import { openLsv2Session, type Lsv2Session, type OpenLsv2Session } from './lsv2Client.js';
+import { isUnsupported, programFileName, type NcError } from './lsv2Protocol.js';
+
+const DEFAULT_TIMEOUT_MS = 5000;
+
+/** The values that a control may not offer. Once it says it does not know one, Chatter stops asking. */
+type OptionalValue = 'program' | 'overrides' | 'tool' | 'errors';
+
+/** The alarm of the poll: undefined fields when Chatter cannot tell */
+interface AlarmValues {
+  alarm?: boolean;
+  alarmCode?: string;
+  alarmText?: string;
+}
+
+/**
+ * Connector for HEIDENHAIN TNC controls (iTNC 530, TNC 320/620/640, TNC7) over LSV2 (TCP 19000).
+ * The control needs the DNC option (#18) for the run status. Chatter only reads; it never sends a command
+ * that changes the control (see READ_ONLY_COMMANDS in lsv2Protocol.ts).
+ *
+ * LSV2 gives no spindle speed, spindle load or part counter. The part count is the number of programs
+ * that ended normally (FINISHED) since Chatter started watching the machine.
+ */
+export class HeidenhainConnector extends BaseMachineConnector {
+  readonly type: MachineType = 'heidenhain';
+
+  public lsv2Port: number;
+
+  private session: Lsv2Session | null = null;
+  private data: HeidenhainMachineData = {};
+  private readonly unsupported = new Set<OptionalValue>();
+  private previousStatus: string | undefined;
+  private partsFinished = 0;
+
+  constructor(config: HeidenhainMachineConfig, private readonly openSession: OpenLsv2Session = openLsv2Session) {
+    super({
+      id: config.id,
+      name: config.name || 'HEIDENHAIN TNC',
+      host: config.host,
+      ftpPort: config.ftpPort,
+      ftpUser: config.ftpUser,
+      ftpPassword: config.ftpPassword,
+      timeout: config.timeout || DEFAULT_TIMEOUT_MS,
+    });
+
+    this.id = config.id || `heidenhain_${Date.now()}`;
+    this.lsv2Port = config.lsv2Port || DEFAULT_LSV2_PORT;
+  }
+
+  async connect(): Promise<void> {
+    this.disconnect();
+    try {
+      this.session = await this.openSession({ host: this.host, port: this.lsv2Port, timeoutMs: this.timeout });
+      this.connected = true;
+      this.clearErrors();
+    } catch (error) {
+      this.connected = false;
+      this.addError(`Connection failed: ${errorMessage(error, 'Unknown connection error')}`);
+      throw error;
+    }
+    // A new connection may reach a control with other software, so ask for everything again
+    this.unsupported.clear();
+    this.previousStatus = undefined;
+    this.data.control = this.session.version.control || undefined;
+    this.data.ncSoftware = this.session.version.ncSoftware || undefined;
+  }
+
+  disconnect(): void {
+    this.session?.close();
+    this.session = null;
+    this.connected = false;
+  }
+
+  async poll(): Promise<HeidenhainMachineStatus> {
+    this.clearErrors();
+
+    if (!this.session || !this.connected) {
+      if (!(await this.ensureConnected())) {
+        return this.getStatus();
+      }
+    }
+
+    const previous = { ...this.data };
+    try {
+      await this.readValues(this.connectedSession());
+      this.updatePollTime();
+      this.emitDataChanges(previous, this.data);
+    } catch (error) {
+      this.handlePollError(error);
+    }
+    return this.getStatus();
+  }
+
+  /** The execution mode and the program status must come, or the poll fails. The other values may not. */
+  private async readValues(session: Lsv2Session): Promise<void> {
+    const mode = await session.readExecMode();
+    const status = await session.readProgramStatus();
+
+    if (programFinished(this.previousStatus, status)) this.partsFinished += 1;
+    this.previousStatus = status;
+
+    this.data.mode = mode;
+    this.data.programStatus = status;
+    this.data.execution = executionOf(status);
+    this.data.partCount = this.partsFinished;
+
+    const stack = await this.readOptional(session, 'program', () => session.readProgramStack());
+    this.data.program = stack?.main ? programFileName(stack.main) : undefined;
+    this.data.currentProgram = stack?.current ? programFileName(stack.current) : undefined;
+    this.data.line = stack?.line;
+
+    const overrides = await this.readOptional(session, 'overrides', () => session.readOverrides());
+    this.data.feedOverride = overrides?.feed;
+    this.data.spindleOverride = overrides?.spindle;
+    this.data.rapidOverride = overrides?.rapid;
+
+    const tool = await this.readOptional(session, 'tool', () => session.readSpindleTool());
+    this.data.toolNumber = tool?.number;
+
+    Object.assign(this.data, await this.readAlarm(session, status));
+  }
+
+  /**
+   * One value that the control may not offer. Undefined when the control does not give it.
+   * A lost connection still fails the poll, so the next one connects again.
+   */
+  private async readOptional<T>(session: Lsv2Session, name: OptionalValue, read: () => Promise<T>): Promise<T | undefined> {
+    if (this.unsupported.has(name)) return undefined;
+    try {
+      return await read();
+    } catch (error) {
+      if (!session.isOpen) throw error;
+      if (isUnsupported(error)) this.unsupported.add(name);
+      else this.addError(`Cannot read the ${name}: ${errorMessage(error)}`);
+      return undefined;
+    }
+  }
+
+  /**
+   * The error window of the control. LSV2 gives it on the iTNC 530; TNC 640/620/TNC7 do not know the request,
+   * and then Chatter says that it cannot read the alarms, rather than "no alarm".
+   * A program status of ERROR is an alarm either way.
+   */
+  private async readAlarm(session: Lsv2Session, status: string): Promise<AlarmValues> {
+    const errorStatus = status === 'ERROR';
+    let errors: NcError[] | undefined;
+    if (!this.unsupported.has('errors')) {
+      try {
+        errors = await session.readNcErrors();
+      } catch (error) {
+        if (!session.isOpen) throw error;
+        if (isUnsupported(error)) this.unsupported.add('errors');
+        else this.addError(`Alarms cannot be read: ${errorMessage(error)}`);
+      }
+    }
+
+    if (errors === undefined) {
+      if (this.unsupported.has('errors')) {
+        this.addError(`Alarms cannot be read: this control (${this.data.control ?? 'HEIDENHAIN'}) does not give its error list over LSV2`);
+      }
+      return errorStatus
+        ? { alarm: true, alarmCode: undefined, alarmText: 'The program stopped with an error' }
+        : { alarm: undefined, alarmCode: undefined, alarmText: undefined };
+    }
+
+    const [first] = errors;
+    if (first) return { alarm: true, alarmCode: String(first.number), alarmText: first.text || undefined };
+    if (errorStatus) return { alarm: true, alarmCode: undefined, alarmText: 'The program stopped with an error' };
+    return { alarm: false, alarmCode: undefined, alarmText: undefined };
+  }
+
+  private connectedSession(): Lsv2Session {
+    if (!this.session) throw new Error('Not connected');
+    return this.session;
+  }
+
+  getStatus(): HeidenhainMachineStatus {
+    return {
+      id: this.id,
+      name: this.name,
+      host: this.host,
+      type: 'heidenhain',
+      lsv2Port: this.lsv2Port,
+      ftpPort: this.ftpPort,
+      ftpUser: this.ftpUser,
+      hasFtpPassword: this.hasFtpPassword,
+      connected: this.connected,
+      lastPollTime: this.lastPollTime,
+      errors: this.errors,
+      data: { ...this.data },
+    };
+  }
+
+  /** True while connected. A failed poll disconnects, and a closed socket shows here too. */
+  checkConnection(): boolean {
+    return this.session !== null && this.session.isOpen && this.connected;
+  }
+
+  getDataSnapshot(): MachineDataSnapshot {
+    const custom: Record<string, string | number | boolean> = {};
+    if (this.data.programStatus !== undefined) custom.programStatus = this.data.programStatus;
+    if (this.data.currentProgram !== undefined) custom.currentProgram = this.data.currentProgram;
+    if (this.data.feedOverride !== undefined) custom.feedOverride = this.data.feedOverride;
+    if (this.data.spindleOverride !== undefined) custom.spindleOverride = this.data.spindleOverride;
+
+    return this.buildSnapshot({
+      mode: this.data.mode,
+      execution: this.data.execution,
+      program: this.data.program,
+      toolNumber: this.data.toolNumber,
+      partCount: this.data.partCount,
+      alarm: this.data.alarm,
+      alarmCode: this.data.alarmCode,
+      alarmMessage: this.data.alarmText,
+    }, custom);
+  }
+
+  /** HEIDENHAIN has no macro variables over LSV2. The settings code calls this for every machine type. */
+  updateMacros(): void {
+    // Nothing to read
+  }
+
+  /** The next poll connects on the new port */
+  updateLsv2Port(port: number): void {
+    this.lsv2Port = port;
+    this.disconnect();
+  }
+}

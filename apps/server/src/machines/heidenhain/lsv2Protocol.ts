@@ -9,8 +9,6 @@
  * and from field notes on iTNC 530 and TNC 640 controls. No code was copied.
  */
 
-export const DEFAULT_LSV2_PORT = 19000;
-
 /** The telegram size every control accepts before a bigger one is agreed */
 export const DEFAULT_BUFFER_SIZE = 256;
 

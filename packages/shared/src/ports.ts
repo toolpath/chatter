@@ -7,3 +7,6 @@ export const DEFAULT_MTCONNECT_PORT = 5000;
 
 /** The OPC UA port of a SINUMERIK control (the OPC UA default) */
 export const DEFAULT_OPCUA_PORT = 4840;
+
+/** The LSV2 port of a HEIDENHAIN TNC control */
+export const DEFAULT_LSV2_PORT = 19000;
