@@ -58,7 +58,7 @@ describe('HardwarePoller', () => {
 
   /** The SELECT of each machine table gives these rows. The poller loads the tables in this order. */
   /** The saved rows of each machine table, picked by the table that the query names */
-  function mockSavedRows(rowsByTable: { brother?: object[]; fanuc?: object[]; siemens?: object[] }) {
+  function mockSavedRows(rowsByTable: { brother?: object[]; fanuc?: object[]; siemens?: object[]; heidenhain?: object[] }) {
     mockDb.prepare.mockImplementation((sql: string) => {
       const type = /FROM (\w+)_machines/.exec(sql)?.[1] as keyof typeof rowsByTable | undefined;
       return { run: vi.fn(), get: vi.fn(), all: vi.fn().mockReturnValue((type && rowsByTable[type]) ?? []) };
@@ -617,6 +617,17 @@ describe('HardwarePoller', () => {
       });
       await poller.loadFromDatabase();
       expect(poller.getMachine('siemens_1')).toMatchObject({ opcuaSecurity: 'none', opcuaUser: '', hasOpcuaPassword: false });
+    });
+  });
+
+  describe('loadFromDatabase with HEIDENHAIN machines', () => {
+    it('loads the saved HEIDENHAIN machines', async () => {
+      mockSavedRows({
+        heidenhain: [{ id: 'heidenhain_1', name: 'DVF 5000', host: '192.168.1.80', lsv2_port: 19000, ftp_port: 21,
+          ftp_user: 'anonymous', ftp_password: '' }],
+      });
+      await poller.loadFromDatabase();
+      expect(poller.getMachine('heidenhain_1')).toMatchObject({ type: 'heidenhain', name: 'DVF 5000', host: '192.168.1.80', lsv2Port: 19000 });
     });
   });
 

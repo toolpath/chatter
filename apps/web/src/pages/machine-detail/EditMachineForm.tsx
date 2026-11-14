@@ -73,6 +73,14 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
             <TrustedCertificate machine={machine} />
           </>
         )}
+        {machineType === 'heidenhain' && (
+          <NumberField
+            id="edit-lsv2-port"
+            label="LSV2 port"
+            value={form.lsv2Port}
+            onChange={text => setField('lsv2Port', portOrDefault(text, DEFAULT_PORTS.lsv2))}
+          />
+        )}
       </FieldGroup>
       {machineType === 'siemens' && (
         <FieldGroup legend="OPC UA login">
@@ -107,11 +115,14 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
         <FtpLoginFields form={form} setField={setField} hasFtpPassword={hasFtpPassword} saved={saved} />
       </FieldGroup>
       {machineType === 'fanuc' && <FanucFields form={form} setForm={setForm} setField={setField} />}
-      <MacroList
-        isSiemens={machineType === 'siemens'}
-        macros={form.macros}
-        setMacros={change => setForm(prev => ({ ...prev, macros: change(prev.macros) }))}
-      />
+      {/* LSV2 gives no macro variables, so a HEIDENHAIN machine has no list */}
+      {machineType !== 'heidenhain' && (
+        <MacroList
+          isSiemens={machineType === 'siemens'}
+          macros={form.macros}
+          setMacros={change => setForm(prev => ({ ...prev, macros: change(prev.macros) }))}
+        />
+      )}
     </>
   );
 }

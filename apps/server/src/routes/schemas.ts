@@ -53,6 +53,7 @@ const machineSettings = {
   opcuaUser: text('opcuaUser').max(MAX_OPCUA_TEXT_LENGTH, 'opcuaUser is too long').optional(),
   opcuaPassword: text('opcuaPassword').max(MAX_OPCUA_TEXT_LENGTH, 'opcuaPassword is too long').optional(),
   opcuaSecurity: z.enum(OPCUA_SECURITY_MODES, { error: 'opcuaSecurity must be "none" or "signAndEncrypt"' }).optional(),
+  lsv2Port: port('lsv2Port').optional(),
 };
 
 export const addMachineSchema = z.object({

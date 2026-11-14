@@ -15,6 +15,9 @@ import type {
   FanucMachineRow,
   HaasMachineConfig,
   HaasMachineRow,
+  HeidenhainMachineConfig,
+  HeidenhainMachineRow,
+  HeidenhainMachineUpdate,
   MacroConfig,
   MTConnectMachineConfig,
   MTConnectMachineRow,
@@ -27,6 +30,7 @@ import {
   type NewBrotherMachine,
   type NewFanucMachine,
   type NewHaasMachine,
+  type NewHeidenhainMachine,
   type NewMTConnectMachine,
   type NewSiemensMachine,
 } from './machineSettings.js';
@@ -40,6 +44,7 @@ const TABLES: Record<StoredMachineType, string> = {
   mtconnect: 'mtconnect_machines',
   fanuc: 'fanuc_machines',
   siemens: 'siemens_machines',
+  heidenhain: 'heidenhain_machines',
 };
 
 export function isStoredMachineType(type: string): type is StoredMachineType {
@@ -53,6 +58,7 @@ export interface MachineUpdateByType {
   mtconnect: MTConnectMachineUpdate;
   fanuc: FanucMachineUpdate;
   siemens: SiemensMachineUpdate;
+  heidenhain: HeidenhainMachineUpdate;
 }
 
 // SQLite keeps lists as JSON text
@@ -117,6 +123,9 @@ const UPDATE_COLUMNS: { [Type in StoredMachineType]: ColumnMapping<MachineUpdate
     column('name'), column('host'), column('opcuaPort', 'opcua_port'), column('opcuaUser', 'opcua_user'),
     column('opcuaPassword', 'opcua_password'), column('opcuaSecurity', 'opcua_security'),
     ...FTP_COLUMNS, column('macros', 'macros', asJson),
+  ],
+  heidenhain: [
+    column('name'), column('host'), column('lsv2Port', 'lsv2_port'), ...FTP_COLUMNS,
   ],
 };
 
@@ -212,6 +221,16 @@ export class MachineRepository {
     }));
   }
 
+  loadHeidenhainMachines(): HeidenhainMachineConfig[] {
+    return this.selectAll<HeidenhainMachineRow>('heidenhain').map(row => ({
+      id: row.id,
+      name: row.name,
+      host: row.host,
+      lsv2Port: row.lsv2_port,
+      ...ftpSettingsWithDefaults(row),
+    }));
+  }
+
   insertBrother(machine: NewBrotherMachine): void {
     this.db.prepare(
       'INSERT INTO brother_machines (id, name, host, data_port, ftp_port, ftp_user, ftp_password, default_unit, macros) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -246,6 +265,12 @@ export class MachineRepository {
       'INSERT INTO siemens_machines (id, name, host, opcua_port, opcua_user, opcua_password, opcua_security, ftp_port, ftp_user, ftp_password, macros) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     ).run(machine.id, machine.name, machine.host, machine.opcuaPort, machine.opcuaUser, machine.opcuaPassword,
       machine.opcuaSecurity, machine.ftpPort, machine.ftpUser, machine.ftpPassword, JSON.stringify(machine.macros));
+  }
+
+  insertHeidenhain(machine: NewHeidenhainMachine): void {
+    this.db.prepare(
+      'INSERT INTO heidenhain_machines (id, name, host, lsv2_port, ftp_port, ftp_user, ftp_password) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(machine.id, machine.name, machine.host, machine.lsv2Port, machine.ftpPort, machine.ftpUser, machine.ftpPassword);
   }
 
   /**

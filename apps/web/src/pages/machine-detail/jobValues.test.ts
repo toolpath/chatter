@@ -117,6 +117,25 @@ describe('jobValuesOf', () => {
     ]);
   });
 
+  it('adds the HEIDENHAIN program state, the called program, the block and the overrides', () => {
+    const machine = testMachine(
+      { type: 'heidenhain' } as never,
+      { program: 'PART.h', programStatus: 'STARTED', currentProgram: 'TOOLCHANGE.h', line: 42, feedOverride: 100, spindleOverride: 95 },
+    );
+    expect(jobValuesOf(machine).slice(-5)).toEqual([
+      { label: 'Program state', value: 'STARTED' },
+      { label: 'Running now', value: 'TOOLCHANGE.h' },
+      { label: 'Block', value: '42' },
+      { label: 'Feed override', value: '100%' },
+      { label: 'Spindle override', value: '95%' },
+    ]);
+  });
+
+  it('does not repeat the program when the main program itself runs', () => {
+    const machine = testMachine({ type: 'heidenhain' } as never, { program: 'PART.h', currentProgram: 'PART.h' });
+    expect(labelsOf(machine)).not.toContain('Running now');
+  });
+
   it('leaves out the row of the value that the chart shows, so it is not on the page twice', () => {
     const machine = testMachine({}, { spindleSpeed: 8000, spindleLoad: 37, partCount: 5 });
     expect(labelsOf(machine)).toEqual(expect.arrayContaining(['Parts', 'Spindle', 'Spindle load']));

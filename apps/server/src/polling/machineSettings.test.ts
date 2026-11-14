@@ -10,9 +10,11 @@ import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { SiemensConnector } from '../machines/siemens/SiemensConnector.js';
+import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import {
-  applyBrotherUpdate, applyFanucUpdate, applyHaasUpdate, applyMTConnectUpdate, applySiemensUpdate, newSiemensMachine, toSiemensUpdate,
+  applyBrotherUpdate, applyFanucUpdate, applyHaasUpdate, applyHeidenhainUpdate, applyMTConnectUpdate, applySiemensUpdate,
+  newHeidenhainMachine, newSiemensMachine, toHeidenhainUpdate, toSiemensUpdate,
 } from './machineSettings.js';
 
 const HOST = '192.168.1.50';
@@ -31,6 +33,7 @@ const MACHINE_TYPES = [
   { type: 'mtconnect', create: () => new MTConnectConnector({ name: 'M', host: HOST }), apply: applyMTConnectUpdate },
   { type: 'fanuc', create: () => new FanucConnector({ name: 'F', host: HOST }), apply: applyFanucUpdate },
   { type: 'siemens', create: () => new SiemensConnector({ name: 'S', host: HOST }), apply: applySiemensUpdate },
+  { type: 'heidenhain', create: () => new HeidenhainConnector({ name: 'T', host: HOST }), apply: applyHeidenhainUpdate },
 ] as const;
 
 describe.each(MACHINE_TYPES)('an FTP login update of a $type machine', ({ create, apply }) => {
@@ -75,6 +78,29 @@ describe.each(MACHINE_TYPES)('an FTP login update of a $type machine', ({ create
 
     expect(status).toMatchObject({ hasFtpPassword: true });
     expect(JSON.stringify(status)).not.toContain('secret');
+  });
+});
+
+describe('HEIDENHAIN settings', () => {
+  it('fills in the LSV2 port and the FTP defaults of a new machine', () => {
+    expect(newHeidenhainMachine({ id: 'h1', name: 'T', host: HOST })).toEqual({
+      id: 'h1', name: 'T', host: HOST, lsv2Port: 19000, ftpPort: 21, ftpUser: 'anonymous', ftpPassword: '',
+    });
+  });
+
+  it('takes only the HEIDENHAIN fields of an update', () => {
+    const update = toHeidenhainUpdate({ lsv2Port: 19001, opcuaPort: 4840, focasPort: 8193, name: 'T' });
+    expect(update).toMatchObject({ lsv2Port: 19001, name: 'T' });
+    expect(update).not.toHaveProperty('opcuaPort');
+    expect(update).not.toHaveProperty('focasPort');
+  });
+
+  it('connects again on a new port', () => {
+    const connector = new HeidenhainConnector({ name: 'T', host: HOST });
+    connector.connected = true;
+    applyHeidenhainUpdate(connector, { lsv2Port: 19001 });
+    expect(connector.lsv2Port).toBe(19001);
+    expect(connector.connected).toBe(false);
   });
 });
 

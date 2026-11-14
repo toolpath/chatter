@@ -314,6 +314,17 @@ export interface SiemensMachineRow {
   created_at: string;
 }
 
+export interface HeidenhainMachineRow {
+  id: string;
+  name: string;
+  host: string;
+  lsv2_port: number;
+  ftp_port: number;
+  ftp_user: string;
+  ftp_password: string;
+  created_at: string;
+}
+
 export interface UploadFileRow {
   id: number;
   machine_id: string;

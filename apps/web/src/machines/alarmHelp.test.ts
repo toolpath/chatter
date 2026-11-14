@@ -34,6 +34,10 @@ describe('alarmHelp', () => {
     expect(alarmHelp('brother', 'alarm')).toBe('The machine sent no alarm code.');
   });
 
+  it('points a HEIDENHAIN user to the error window of the control', () => {
+    expect(alarmHelp('heidenhain', '1111 Door open')).toContain('error window');
+  });
+
   it('points a Siemens user to the alarm list of the control', () => {
     expect(alarmHelp('siemens', '700209 Door request')).toContain('Diagnostics > Alarm list');
   });

@@ -311,7 +311,7 @@ export interface HeidenhainMachineUpdate {
 // Unified Machine Types
 // ============================================
 
-export type Machine = BrotherMachine | HaasMachine | MTConnectMachine | FanucMachine | SiemensMachine;
+export type Machine = BrotherMachine | HaasMachine | MTConnectMachine | FanucMachine | SiemensMachine | HeidenhainMachine;
 
 export interface MachineUpdate {
   name?: string;
@@ -337,6 +337,8 @@ export interface MachineUpdate {
   opcuaUser?: string;
   opcuaPassword?: string;
   opcuaSecurity?: OpcUaSecurity;
+  // HEIDENHAIN-specific
+  lsv2Port?: number;
 }
 
 // Type guards
@@ -358,6 +360,10 @@ export function isFanucMachine(machine: Machine): machine is FanucMachine {
 
 export function isSiemensMachine(machine: Machine): machine is SiemensMachine {
   return machine.type === 'siemens';
+}
+
+export function isHeidenhainMachine(machine: Machine): machine is HeidenhainMachine {
+  return machine.type === 'heidenhain';
 }
 
 export function isMachine(obj: unknown): obj is Machine {

@@ -15,6 +15,7 @@ export function alarmHelp(machineType: Machine['type'], value: string): string {
     case 'haas': return 'Search for this number in the Haas alarm search at haascnc.com.';
     case 'fanuc': return detailsIn('FANUC maintenance manual for this control');
     case 'siemens': return `SINUMERIK shows the alarm and its help on the control: Diagnostics > Alarm list. ${detailsIn('SINUMERIK diagnostics manual')}`;
+    case 'heidenhain': return `The TNC shows the message and its help in the error window (ERR key). ${detailsIn('HEIDENHAIN user manual or the machine maker\'s manual')}`;
     case 'mtconnect': return `The meaning depends on the machine maker. ${detailsIn('machine manual')}`;
   }
 }

@@ -50,6 +50,7 @@ const TYPE_LABELS: Record<string, string> = {
   mtconnect: 'MTConnect',
   fanuc: 'FANUC CNC',
   siemens: 'Siemens SINUMERIK',
+  heidenhain: 'HEIDENHAIN TNC',
 };
 
 export function machineTypeLabel(type: string): string {
@@ -75,6 +76,7 @@ export function makerOf(machine: Machine): string {
     case 'haas': return 'Haas';
     case 'fanuc': return 'FANUC';
     case 'siemens': return 'Siemens';
+    case 'heidenhain': return 'HEIDENHAIN';
     case 'mtconnect': return mtConnectMakerOf(machine.agentType);
   }
 }
@@ -97,6 +99,8 @@ export function dataPortOf(machine: Machine): number | undefined {
       return machine.focasPort;
     case 'siemens':
       return machine.opcuaPort;
+    case 'heidenhain':
+      return machine.lsv2Port;
   }
 }
 

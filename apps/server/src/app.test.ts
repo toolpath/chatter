@@ -340,6 +340,25 @@ describe('API Routes', () => {
       expect(res.status).toBe(409);
     });
 
+    it('adds a HEIDENHAIN machine on LSV2 port 19000 by default', async () => {
+      const res = await call('POST', '/api/machines', { type: 'heidenhain', name: 'DVF 5000', host: '192.168.1.80' });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({ type: 'heidenhain', name: 'DVF 5000', host: '192.168.1.80', lsv2Port: 19000 });
+    });
+
+    it('returns 409 for a second HEIDENHAIN machine on the same address and LSV2 port', async () => {
+      await call('POST', '/api/machines', { type: 'heidenhain', name: 'M1', host: '192.168.1.80' });
+      const res = await call('POST', '/api/machines', { type: 'heidenhain', name: 'M2', host: '192.168.1.80', lsv2Port: 19000 });
+      expect(res.status).toBe(409);
+    });
+
+    it('returns 400 for an LSV2 port out of range', async () => {
+      const res = await call('POST', '/api/machines', { type: 'heidenhain', name: 'M', host: '192.168.1.80', lsv2Port: 70000 });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('lsv2Port');
+    });
+
     it('returns 400 for an OPC UA security mode it does not know', async () => {
       const res = await call('POST', '/api/machines', { type: 'siemens', name: 'M', host: '192.168.1.70', opcuaSecurity: 'sign' });
       expect(res.status).toBe(400);

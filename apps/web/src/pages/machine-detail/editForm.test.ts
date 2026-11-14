@@ -141,3 +141,10 @@ describe('the Siemens settings in the edit form', () => {
     expect(opcuaPasswordHint({ ...EMPTY_EDIT_FORM, ftpPort: 2121 }, true, EMPTY_EDIT_FORM).mustTypeAgain).toBe(false);
   });
 });
+
+describe('the HEIDENHAIN settings in the edit form', () => {
+  it('fills the LSV2 port from the machine, or 19000', () => {
+    expect(editFormFromMachine(testMachine({ type: 'heidenhain', lsv2Port: 19001 } as never)).lsv2Port).toBe(19001);
+    expect(editFormFromMachine(testMachine({ type: 'heidenhain' } as never)).lsv2Port).toBe(19000);
+  });
+});

@@ -5,6 +5,7 @@ import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector, type TrustCertificateResult } from '../machines/siemens/SiemensConnector.js';
+import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import { MachineRegistry, type ConnectorClass } from './MachineRegistry.js';
 import { PollScheduler, type ReconnectResult } from './PollScheduler.js';
@@ -18,6 +19,7 @@ import {
   applyBrotherUpdate,
   applyFanucUpdate,
   applyHaasUpdate,
+  applyHeidenhainUpdate,
   applyMTConnectUpdate,
   applySiemensUpdate,
   checkSavedPasswordsStay,
@@ -26,9 +28,11 @@ import {
   newBrotherMachine,
   newFanucMachine,
   newHaasMachine,
+  newHeidenhainMachine,
   newMTConnectMachine,
   newSiemensMachine,
   toFanucUpdate,
+  toHeidenhainUpdate,
   toSiemensUpdate,
 } from './machineSettings.js';
 import type {
@@ -43,6 +47,9 @@ import type {
   HaasMachineConfig,
   HaasMachineStatus,
   HaasMachineUpdate,
+  HeidenhainMachineConfig,
+  HeidenhainMachineStatus,
+  HeidenhainMachineUpdate,
   MTConnectMachineConfig,
   MTConnectMachineStatus,
   MTConnectMachineUpdate,
@@ -119,6 +126,7 @@ export class HardwarePoller extends EventEmitter {
     this.loadOptionalTable('Haas', () => this.repository.loadHaasMachines(), config => new HaasConnector(config));
     this.loadOptionalTable('MTConnect', () => this.repository.loadMTConnectMachines(), createMTConnectConnector);
     this.loadOptionalTable('Siemens', () => this.repository.loadSiemensMachines(), config => new SiemensConnector(config));
+    this.loadOptionalTable('HEIDENHAIN', () => this.repository.loadHeidenhainMachines(), config => new HeidenhainConnector(config));
     this.startFanucMachines();
   }
 
@@ -171,6 +179,12 @@ export class HardwarePoller extends EventEmitter {
     return connector.getStatus();
   }
 
+  async addHeidenhainMachine(config: HeidenhainMachineConfig): Promise<HeidenhainMachineStatus> {
+    const machine = newHeidenhainMachine(config);
+    this.repository.insertHeidenhain(machine);
+    return this.addConnector(new HeidenhainConnector(machine)).getStatus();
+  }
+
   /** Add a machine of any type, from a request to the API */
   async addMachine(request: AddMachineRequest): Promise<BaseMachineStatus> {
     const status = await this.addMachineOfType(request);
@@ -186,6 +200,7 @@ export class HardwarePoller extends EventEmitter {
       case 'mtconnect': return this.addMTConnectMachine(config);
       case 'fanuc': return this.addFanucMachine(config);
       case 'siemens': return this.addSiemensMachine(config);
+      case 'heidenhain': return this.addHeidenhainMachine(config);
     }
     throw new Error(`Unknown machine type: ${request.type}`);
   }
@@ -225,6 +240,13 @@ export class HardwarePoller extends EventEmitter {
     return connector?.getStatus() ?? null;
   }
 
+  async updateHeidenhainMachine(id: string, updates: HeidenhainMachineUpdate): Promise<HeidenhainMachineStatus | null> {
+    const connector = this.updateStoredMachine({
+      id, type: 'heidenhain', connectorClass: HeidenhainConnector, updates, applyToConnector: applyHeidenhainUpdate,
+    });
+    return connector?.getStatus() ?? null;
+  }
+
   /** Update a machine of any type. Each type uses only the fields it knows. */
   async updateMachine(id: string, updates: UpdateMachineRequest): Promise<BaseMachineStatus | null> {
     const connector = this.registry.get(id);
@@ -233,6 +255,7 @@ export class HardwarePoller extends EventEmitter {
     if (connector instanceof MTConnectConnector) return this.updateMTConnectMachine(id, updates);
     if (connector instanceof FanucConnector) return this.updateFanucMachine(id, toFanucUpdate(updates));
     if (connector instanceof SiemensConnector) return this.updateSiemensMachine(id, toSiemensUpdate(updates));
+    if (connector instanceof HeidenhainConnector) return this.updateHeidenhainMachine(id, toHeidenhainUpdate(updates));
     return null;
   }
 

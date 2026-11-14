@@ -1,4 +1,4 @@
-import { DEFAULT_MTCONNECT_PORT, DEFAULT_OPCUA_PORT } from '@local-chatter/shared';
+import { DEFAULT_LSV2_PORT, DEFAULT_MTCONNECT_PORT, DEFAULT_OPCUA_PORT } from '@local-chatter/shared';
 import type { AddMachineRequest, BaseMachineStatus } from '../types/index.js';
 
 /**
@@ -11,6 +11,7 @@ export const DEFAULT_DATA_PORTS = {
   mtconnect: DEFAULT_MTCONNECT_PORT,
   fanuc: 8193,
   siemens: DEFAULT_OPCUA_PORT,
+  heidenhain: DEFAULT_LSV2_PORT,
 } satisfies Record<string, number>;
 
 /** The Haas port for Q commands (questions and answers) */
@@ -23,6 +24,7 @@ export function getRequestedDataPort(request: AddMachineRequest): number | undef
   const portFromRequest = request.type === 'mtconnect' ? request.mtConnectPort
     : request.type === 'fanuc' ? request.focasPort
     : request.type === 'siemens' ? request.opcuaPort
+    : request.type === 'heidenhain' ? request.lsv2Port
     : request.dataPort;
   return portFromRequest || DEFAULT_DATA_PORTS[request.type as keyof typeof DEFAULT_DATA_PORTS];
 }
@@ -31,8 +33,8 @@ export function getRequestedDataPort(request: AddMachineRequest): number | undef
  * The data port of a machine that is already configured.
  */
 function getMachineDataPort(machine: BaseMachineStatus): number | undefined {
-  const status = machine as BaseMachineStatus & { mtConnectPort?: number; focasPort?: number; opcuaPort?: number };
-  return status.mtConnectPort ?? status.focasPort ?? status.opcuaPort ?? status.dataPort;
+  const status = machine as BaseMachineStatus & { mtConnectPort?: number; focasPort?: number; opcuaPort?: number; lsv2Port?: number };
+  return status.mtConnectPort ?? status.focasPort ?? status.opcuaPort ?? status.lsv2Port ?? status.dataPort;
 }
 
 /**

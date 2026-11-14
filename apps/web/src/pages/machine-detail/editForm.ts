@@ -1,6 +1,6 @@
 import { mustTypePasswordAgain } from '@local-chatter/shared';
 import type { Machine, MacroConfig, OpcUaSecurity } from '../../types';
-import { DEFAULT_MTCONNECT_PORT, DEFAULT_OPCUA_PORT } from '../../types';
+import { DEFAULT_LSV2_PORT, DEFAULT_MTCONNECT_PORT, DEFAULT_OPCUA_PORT } from '../../types';
 
 /** The values in the "Edit Machine" form. Each machine type uses only some of them. */
 export interface EditFormState {
@@ -34,6 +34,8 @@ export interface EditFormState {
   /** True after the user clicks "Remove password" */
   removeOpcuaPassword: boolean;
   opcuaSecurity: OpcUaSecurity;
+  // HEIDENHAIN-specific
+  lsv2Port: number;
 }
 
 export const DEFAULT_PORTS = {
@@ -43,6 +45,7 @@ export const DEFAULT_PORTS = {
   ftp: 21,
   focas: 8193,
   opcua: DEFAULT_OPCUA_PORT,
+  lsv2: DEFAULT_LSV2_PORT,
 } as const;
 
 const DEFAULT_FTP_USER = 'anonymous';
@@ -70,6 +73,7 @@ export const EMPTY_EDIT_FORM: EditFormState = {
   opcuaPassword: '',
   removeOpcuaPassword: false,
   opcuaSecurity: 'none',
+  lsv2Port: DEFAULT_PORTS.lsv2,
 };
 
 /** Fill the form from the machine's saved settings */
@@ -114,6 +118,8 @@ export function editFormFromMachine(machine: Machine): EditFormState {
         opcuaUser: machine.opcuaUser || '',
         opcuaSecurity: machine.opcuaSecurity || 'none',
       };
+    case 'heidenhain':
+      return { ...common, lsv2Port: machine.lsv2Port || DEFAULT_PORTS.lsv2 };
   }
 }
 

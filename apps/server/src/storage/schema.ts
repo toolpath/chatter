@@ -74,6 +74,16 @@ const CREATE_TABLE_STATEMENTS = [
     macros TEXT DEFAULT '[]',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
   )`,
+  `CREATE TABLE IF NOT EXISTS heidenhain_machines (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    lsv2_port INTEGER DEFAULT 19000,
+    ftp_port INTEGER DEFAULT 21,
+    ftp_user TEXT DEFAULT 'anonymous',
+    ftp_password TEXT DEFAULT '',
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP
+  )`,
   // One row per file name and machine, so the upload history groups uploads of the same file.
   `CREATE TABLE IF NOT EXISTS upload_files (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

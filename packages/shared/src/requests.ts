@@ -10,7 +10,7 @@ export const MIN_PASSWORD_LENGTH = 8;
 export const MAX_PASSWORD_LENGTH = 200;
 
 /** The machine types that the server can add */
-export const SUPPORTED_MACHINE_TYPES = ['brother', 'haas', 'mtconnect', 'fanuc', 'siemens'] as const;
+export const SUPPORTED_MACHINE_TYPES = ['brother', 'haas', 'mtconnect', 'fanuc', 'siemens', 'heidenhain'] as const;
 export type SupportedMachineType = typeof SUPPORTED_MACHINE_TYPES[number];
 
 /** A machine that the network scan found. Send `machine` to POST /api/machines to add it. */
@@ -51,4 +51,6 @@ export interface AddMachineRequest {
   opcuaUser?: string;
   opcuaPassword?: string;
   opcuaSecurity?: OpcUaSecurity;
+  // HEIDENHAIN-specific
+  lsv2Port?: number;
 }

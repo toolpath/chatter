@@ -2,7 +2,7 @@ import Database from 'better-sqlite3';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { applySchema } from '../storage/schema.js';
 import { MachineRepository } from './machineRepository.js';
-import { newSiemensMachine } from './machineSettings.js';
+import { newHeidenhainMachine, newSiemensMachine } from './machineSettings.js';
 
 describe('MachineRepository with Siemens machines', () => {
   let repository: MachineRepository;
@@ -82,5 +82,32 @@ describe('MachineRepository with Siemens machines', () => {
     repository.insertSiemens(newSiemensMachine({ id: 's1', name: 'S', host: 'h' }));
     repository.delete('siemens', 's1');
     expect(repository.loadSiemensMachines()).toEqual([]);
+  });
+});
+
+describe('MachineRepository with HEIDENHAIN machines', () => {
+  let repository: MachineRepository;
+
+  beforeEach(() => {
+    const db = new Database(':memory:');
+    applySchema(db);
+    repository = new MachineRepository(db);
+  });
+
+  it('saves a new machine and loads it back', () => {
+    repository.insertHeidenhain(newHeidenhainMachine({ id: 'h1', name: 'DVF 5000', host: '192.168.1.80' }));
+
+    expect(repository.loadHeidenhainMachines()).toEqual([{
+      id: 'h1', name: 'DVF 5000', host: '192.168.1.80', lsv2Port: 19000, ftpPort: 21, ftpUser: 'anonymous', ftpPassword: '',
+    }]);
+  });
+
+  it('writes the LSV2 port of an update, and deletes a machine', () => {
+    repository.insertHeidenhain(newHeidenhainMachine({ id: 'h1', name: 'H', host: '192.168.1.80' }));
+    repository.update('heidenhain', 'h1', { lsv2Port: 19001, name: 'Renamed' });
+    expect(repository.loadHeidenhainMachines()[0]).toMatchObject({ lsv2Port: 19001, name: 'Renamed' });
+
+    repository.delete('heidenhain', 'h1');
+    expect(repository.loadHeidenhainMachines()).toEqual([]);
   });
 });

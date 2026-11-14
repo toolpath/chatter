@@ -81,6 +81,17 @@ function siemensValues(data: Extract<Machine, { type: 'siemens' }>['data']): Job
   return values;
 }
 
+/** The HEIDENHAIN program state, the program it called, and the overrides, when the control sends them */
+function heidenhainValues(data: Extract<Machine, { type: 'heidenhain' }>['data']): JobValue[] {
+  const values: JobValue[] = [];
+  if (data.programStatus) values.push({ label: 'Program state', value: data.programStatus });
+  if (data.currentProgram && data.currentProgram !== data.program) values.push({ label: 'Running now', value: data.currentProgram });
+  if (typeof data.line === 'number') values.push({ label: 'Block', value: String(data.line) });
+  if (typeof data.feedOverride === 'number') values.push({ label: 'Feed override', value: `${Math.round(data.feedOverride)}%` });
+  if (typeof data.spindleOverride === 'number') values.push({ label: 'Spindle override', value: `${Math.round(data.spindleOverride)}%` });
+  return values;
+}
+
 /**
  * The values of the job on the machine, without the value that the chart shows (`chartValue`).
  * Each machine type sends a different set.
@@ -118,5 +129,6 @@ function allJobValuesOf(machine: Machine): JobValue[] {
     values.push({ label: 'Warning', value: machine.data.warning });
   }
   if (machine.type === 'siemens') values.push(...siemensValues(machine.data));
+  if (machine.type === 'heidenhain') values.push(...heidenhainValues(machine.data));
   return [...values, ...macroValues(machine, data)];
 }

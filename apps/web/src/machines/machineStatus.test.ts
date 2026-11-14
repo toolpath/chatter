@@ -122,3 +122,18 @@ describe('machinesWhileChatterIsLost', () => {
     expect(machinesWhileChatterIsLost(machines).map(machineStateOf)).toEqual(['connecting', 'connecting']);
   });
 });
+
+describe('a HEIDENHAIN machine', () => {
+  const tnc = testMachine({ type: 'heidenhain', lsv2Port: 19000 } as never);
+
+  it('has the HEIDENHAIN names and its LSV2 port in its address', () => {
+    expect(machineTypeLabel('heidenhain')).toBe('HEIDENHAIN TNC');
+    expect(makerOf(tnc)).toBe('HEIDENHAIN');
+    expect(machineAddress(tnc)).toBe('192.168.1.50:19000');
+  });
+
+  it('runs only while the program is started, not while it is held', () => {
+    expect(machineStateOf(testMachine({ type: 'heidenhain' } as never, { execution: 'ACTIVE' }))).toBe('running');
+    expect(machineStateOf(testMachine({ type: 'heidenhain' } as never, { execution: 'FEED_HOLD' }))).toBe('idle');
+  });
+});

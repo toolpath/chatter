@@ -6,6 +6,7 @@ import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js'
 import { DmgMoriConnector } from '../machines/mtconnect/DmgMoriConnector.js';
 import type { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector } from '../machines/siemens/SiemensConnector.js';
+import type { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import { DEFAULT_DATA_PORTS, DEFAULT_HAAS_QUERY_PORT } from './machinePorts.js';
 import type {
   BaseMachineConfig,
@@ -15,6 +16,8 @@ import type {
   FanucMachineUpdate,
   HaasMachineConfig,
   HaasMachineUpdate,
+  HeidenhainMachineConfig,
+  HeidenhainMachineUpdate,
   MacroConfig,
   MTConnectMachineConfig,
   MTConnectMachineUpdate,
@@ -42,6 +45,7 @@ export type NewHaasMachine = Complete<HaasMachineConfig>;
 export type NewMTConnectMachine = Complete<MTConnectMachineConfig, 'mtConnectDeviceId'>;
 export type NewFanucMachine = Complete<FanucMachineConfig, 'toolNumberVariable' | 'partCounterVariable'>;
 export type NewSiemensMachine = Complete<SiemensMachineConfig, 'opcuaServerThumbprint'>;
+export type NewHeidenhainMachine = Complete<HeidenhainMachineConfig>;
 
 type FtpSettings = Pick<BaseMachineConfig, 'ftpPort' | 'ftpUser' | 'ftpPassword'>;
 
@@ -125,6 +129,16 @@ export function newSiemensMachine(config: SiemensMachineConfig): NewSiemensMachi
   };
 }
 
+export function newHeidenhainMachine(config: HeidenhainMachineConfig): NewHeidenhainMachine {
+  return {
+    id: config.id || newMachineId('heidenhain'),
+    name: config.name,
+    host: config.host,
+    lsv2Port: config.lsv2Port || DEFAULT_DATA_PORTS.heidenhain,
+    ...withFtpDefaults(config),
+  };
+}
+
 /**
  * Copy only the fields an add request may set.
  * A JSON body can carry more, such as an id, and those must not reach the database.
@@ -148,6 +162,7 @@ export function fieldsOfAddRequest(request: AddMachineRequest): Omit<AddMachineR
     opcuaUser: request.opcuaUser,
     opcuaPassword: request.opcuaPassword,
     opcuaSecurity: request.opcuaSecurity,
+    lsv2Port: request.lsv2Port,
   };
 }
 
@@ -284,6 +299,24 @@ export function applySiemensUpdate(connector: SiemensConnector, updates: Siemens
   } else if (updates.host !== undefined) {
     reconnect(connector);
   }
+}
+
+export function applyHeidenhainUpdate(connector: HeidenhainConnector, updates: HeidenhainMachineUpdate): void {
+  applyCommonUpdate(connector, updates);
+  if (updates.lsv2Port !== undefined) connector.updateLsv2Port(updates.lsv2Port);
+  else if (updates.host !== undefined) reconnect(connector);
+}
+
+/** Only the fields that a HEIDENHAIN machine has */
+export function toHeidenhainUpdate(updates: UpdateMachineRequest): HeidenhainMachineUpdate {
+  return {
+    name: updates.name,
+    host: updates.host,
+    lsv2Port: updates.lsv2Port,
+    ftpPort: updates.ftpPort,
+    ftpUser: updates.ftpUser,
+    ftpPassword: updates.ftpPassword,
+  };
 }
 
 /** Only the fields that a Siemens machine has */
