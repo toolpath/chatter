@@ -1,6 +1,7 @@
 import type { AddMachineRequest } from '@local-chatter/shared';
 import type { Alarm } from './simulator.js';
 import type { AgentIdentity } from './mtconnect.js';
+import type { HeidenhainControl } from './heidenhain.js';
 import { HEAVY_PROGRAMS, HIGH_SPEED_PROGRAMS, type Program } from './programs.js';
 
 /**
@@ -24,7 +25,9 @@ export interface BrotherProfile extends BaseProfile { kind: 'brother'; port: num
 export interface HaasProfile extends BaseProfile { kind: 'haas'; dataPort: number; queryPort: number }
 export interface MTConnectProfile extends BaseProfile { kind: 'mtconnect'; port: number; identity: AgentIdentity }
 
-export type MachineProfile = BrotherProfile | HaasProfile | MTConnectProfile;
+export interface HeidenhainProfile extends BaseProfile { kind: 'heidenhain'; port: number; control: HeidenhainControl }
+
+export type MachineProfile = BrotherProfile | HaasProfile | MTConnectProfile | HeidenhainProfile;
 
 /** Brother codes: two-digit category (03 = servo, 06 = spindle, 01 = external) then the number */
 const BROTHER_ALARMS: Alarm[] = [
@@ -47,6 +50,12 @@ const OKUMA_ALARMS: Alarm[] = [
 /** DMU 50 uses a Siemens SINUMERIK control */
 const DMG_ALARMS: Alarm[] = [
   { code: '3000', text: 'EMERGENCY STOP', emergencyStop: true },
+];
+
+/** Messages a machine maker's PLC might show on a TNC (made up for the fake) */
+const HEIDENHAIN_ALARMS: Alarm[] = [
+  { code: '279', text: 'Machine guard is open' },
+  { code: '1050', text: 'Coolant level low' },
 ];
 
 /** The body for POST /api/machines: the machine at `host` */
@@ -105,5 +114,29 @@ export const PROFILES: MachineProfile[] = [
       manufacturer: 'DMG MORI', model: 'DMU 50',
     },
     request: { type: 'mtconnect', name: 'Fake DMG Mori DMU 50', mtConnectPort: 5001, agentType: 'dmg_mori', ftpPort: 2124 },
+  },
+  {
+    // A TNC 640 does not give its error list over LSV2, so Chatter says it cannot read the alarms
+    kind: 'heidenhain',
+    name: 'Fake HEIDENHAIN TNC 640',
+    port: 19000,
+    control: 'TNC640',
+    programs: HEAVY_PROGRAMS,
+    alarms: HEIDENHAIN_ALARMS,
+    ftpPort: 2125,
+    programFolder: 'nc_prog',
+    request: { type: 'heidenhain', name: 'Fake HEIDENHAIN TNC 640', lsv2Port: 19000, ftpPort: 2125 },
+  },
+  {
+    // An iTNC 530 gives its error list, so Chatter shows the alarm text
+    kind: 'heidenhain',
+    name: 'Fake HEIDENHAIN iTNC 530',
+    port: 19001,
+    control: 'iTNC530',
+    programs: HIGH_SPEED_PROGRAMS,
+    alarms: HEIDENHAIN_ALARMS,
+    ftpPort: 2126,
+    programFolder: 'nc_prog',
+    request: { type: 'heidenhain', name: 'Fake HEIDENHAIN iTNC 530', lsv2Port: 19001, ftpPort: 2126 },
   },
 ];

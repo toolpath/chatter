@@ -9,6 +9,8 @@ The files are in `tools/fake-machines/`. Each fake opens the same network ports 
 | Fake Haas VF-2 | `haas` | 9998 (data stream), 5051 (Q commands) | Haas data stream + `?Q` queries | 2122 |
 | Fake Okuma Genos | `mtconnect` (generic) | 5000 | MTConnect HTTP (`/probe`, `/current`) | 2123 |
 | Fake DMG Mori DMU 50 | `mtconnect` (`dmg_mori`) | 5001 | MTConnect HTTP | 2124 |
+| Fake HEIDENHAIN TNC 640 | `heidenhain` | 19000 | LSV2 (binary telegrams) | 2125 |
+| Fake HEIDENHAIN iTNC 530 | `heidenhain` | 19001 | LSV2 (binary telegrams) | 2126 |
 
 FANUC is not here. Chatter talks to FANUC controls through FANUC's closed FOCAS2 library, so there is no fake FANUC control.
 
@@ -20,7 +22,7 @@ Start Chatter first (`npm run dev`), then in a second terminal:
 npm run fake-machines
 ```
 
-To also add the 4 machines to Chatter, use `--add` with the login of a Chatter admin:
+To also add the 6 machines to Chatter, use `--add` with the login of a Chatter admin:
 
 ```bash
 CHATTER_USERNAME=admin CHATTER_PASSWORD='your password' npm run fake-machines -- --add
@@ -50,7 +52,7 @@ Then Chatter on another computer, for example a Raspberry Pi, can find them with
 npm run fake-machines -- --lan
 ```
 
-All 4 machines are at the local network address of this computer, for example `192.168.1.83`.
+All 6 machines are at the local network address of this computer, for example `192.168.1.83`.
 The script prints the address. In **Find machines**, scan the range of that address, for example `192.168.1`.
 With `--add`, the machines get that address too, so `--add --api http://chatter.local:3001` adds them to the Pi.
 
@@ -58,6 +60,30 @@ With `--add`, the machines get that address too, so `--add --api http://chatter.
 Use `--lan` only on a network that you trust, and stop the script when you are done.
 
 Press Ctrl+C to stop. The machines stay in Chatter and show as **Offline**.
+
+## Chatter in Docker
+
+When the Chatter server runs in a Docker container (for example `docker-compose.fanuc-dev.yml` on a Mac),
+`127.0.0.1` is the container itself, not your computer, so it cannot reach the fake machines.
+Start them with `--lan`, and add them at the local network address of your computer that the script prints:
+
+```bash
+npm run fake-machines -- --lan
+CHATTER_USERNAME=admin CHATTER_PASSWORD='your password' npm run fake-machines -- --lan --add
+```
+
+To add one by hand, for example the fake TNC 640: **Add a machine** > type **HEIDENHAIN TNC**, IP address
+`192.168.1.83` (your computer's address), then on the machine page set **LSV2 port** 19000 (19001 for the iTNC 530).
+The add form takes only an IP address, so `host.docker.internal` does not work there.
+
+## HEIDENHAIN
+
+The two fake HEIDENHAIN controls answer LSV2 like a real one: the INSPECT and DNC logins, the version,
+and the run status, program, overrides and tool in the spindle.
+The TNC 640 does not give its error list over LSV2, as a real TNC 640 does not, so Chatter shows
+"Alarms cannot be read" on it, and shows an alarm only when the program stops with an error.
+The iTNC 530 gives its error list, so Chatter shows the alarm text.
+LSV2 gives no spindle speed or load, so the Spindle row stays empty for both.
 
 ## FTP files
 
@@ -83,9 +109,9 @@ Every machine runs the same cycle, copied from the old chatter-pyMachine emulato
 
 - `simulator.ts` — the brand-neutral machine model
 - `programs.ts` — the part programs that the machines run
-- `brother.ts`, `haas.ts`, `mtconnect.ts` — one server for each control language; `tcp.ts` — shared TCP helpers
+- `brother.ts`, `haas.ts`, `mtconnect.ts`, `heidenhain.ts` — one server for each control language; `tcp.ts` — shared TCP helpers
 - `ftp.ts` — the small FTP server; `sampleFiles.ts` — the sample programs
-- `profiles.ts` — the 4 machines
+- `profiles.ts` — the 6 machines
 - `options.ts` — the command-line options; `network.ts` — the addresses for `--lan`
 - `chatterApi.ts` — adds the machines to Chatter for `--add`
 - `index.ts` — starts everything

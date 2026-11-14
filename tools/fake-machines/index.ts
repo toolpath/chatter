@@ -4,6 +4,7 @@ import { startBrotherServer } from './brother.js';
 import { addToChatter, loginFromEnvironment, PASSWORD_VARIABLE, USERNAME_VARIABLE } from './chatterApi.js';
 import { startFtpServer } from './ftp.js';
 import { startHaasServers } from './haas.js';
+import { startHeidenhainServer } from './heidenhain.js';
 import { startMTConnectAgent } from './mtconnect.js';
 import { hostsFor, type Hosts } from './network.js';
 import { readOptions } from './options.js';
@@ -29,12 +30,13 @@ function startMachine(profile: MachineProfile, speed: number, host: string, slow
   return [...startControlServers(profile, simulator, host, slowStart), startFtpServer(ftpRootFor(profile.name), host, profile.ftpPort)];
 }
 
-/** A real MTConnect agent is a PC that answers at once, so only Brother and Haas start slowly */
+/** A real MTConnect agent is a PC that answers at once, so only Brother and Haas start slowly. The HEIDENHAIN fake answers at once too. */
 function startControlServers(profile: MachineProfile, simulator: MachineSimulator, host: string, slowStart: SlowStart): Server[] {
   switch (profile.kind) {
     case 'brother': return [startBrotherServer(simulator, host, profile.port, slowStart)];
     case 'haas': return startHaasServers(simulator, host, profile, slowStart);
     case 'mtconnect': return [startMTConnectAgent(simulator, profile.identity, host, profile.port)];
+    case 'heidenhain': return [startHeidenhainServer(simulator, profile.control, host, profile.port)];
   }
 }
 
