@@ -10,6 +10,8 @@ apps/server/native/focas/**
 
 # Files of the fake machine FTP servers
 tools/fake-machines/.ftp-files/
+# Keys of the fake HEIDENHAIN SSH servers (npm run fake-machines -- --ssh)
+tools/fake-machines/.fake-ssh/
 
 # The update folder of the Pi card (tools/pi-image/in-pi/docker-compose.override.yml), if you try the override here
 /update/

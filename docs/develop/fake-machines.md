@@ -39,6 +39,7 @@ Options:
 - `--speed 10` runs the machines 10 times faster than real time (default 5).
 - `--api http://host:3001` points `--add` at a different Chatter server.
 - `--lan` lets other devices on your local network reach the machines (see [On the local network](#on-the-local-network)).
+- `--ssh` makes the HEIDENHAIN fakes answer LSV2 only through SSH, like newer TNC software (see [HEIDENHAIN](#heidenhain)).
 - `--slow-start 20` makes the Brother and Haas machines answer slowly for 20 seconds after Chatter connects (default 10). Each answer then takes 0.7 seconds, like a real control. The first poll has about 8 answers, so Chatter shows **Connecting** for about 6 seconds. `--slow-start 0` makes them answer at once. The MTConnect machines and the Haas data stream are never slow.
 - `--reply-delay 1.5` makes the Brother and Haas machines take 1.5 seconds for each answer after the slow start, like a busy control (default 0). Use it to see how Chatter polls a slow machine.
 
@@ -85,6 +86,24 @@ The TNC 640 does not give its error list over LSV2, as a real TNC 640 does not, 
 The iTNC 530 gives its error list, so Chatter shows the alarm text.
 LSV2 gives no spindle speed or load, so the Spindle row stays empty for both.
 
+### SSH tunnel (`--ssh`)
+
+With `--ssh`, the HEIDENHAIN fakes behave like a TNC whose LSV2 works only through SSH:
+port 19000 (19001) takes the connection but never answers, and an SSH server on port **2222** (TNC 640) and
+**2223** (iTNC 530) forwards `127.0.0.1:19000` (`19001`) to the control.
+
+```bash
+npm run fake-machines -- --ssh --lan
+```
+
+The fake SSH servers take the user `user` with the password `user`, or the private key in
+`tools/fake-machines/.fake-ssh/id_ed25519` (made at the first start; Git ignores the folder).
+In the machine settings, turn on **Reach LSV2 through an SSH tunnel**, set **SSH port** 2222 (or 2223), and either type
+the password `user` or paste the key. `--add --ssh` adds the HEIDENHAIN fakes with the tunnel and the password already set.
+
+The host key is in `.fake-ssh/host_ed25519`, so it stays the same between starts. To try the "host key changed" error,
+stop the fakes, delete `.fake-ssh`, and start them again: Chatter refuses the new key until an admin clicks **Forget host key**.
+
 ## FTP files
 
 Each machine also runs a small FTP server, so the Files tab and uploads work.
@@ -109,7 +128,7 @@ Every machine runs the same cycle, copied from the old chatter-pyMachine emulato
 
 - `simulator.ts` — the brand-neutral machine model
 - `programs.ts` — the part programs that the machines run
-- `brother.ts`, `haas.ts`, `mtconnect.ts`, `heidenhain.ts` — one server for each control language; `tcp.ts` — shared TCP helpers
+- `brother.ts`, `haas.ts`, `mtconnect.ts`, `heidenhain.ts` — one server; `fakeSsh.ts` — the SSH server of the HEIDENHAIN fakes for `--ssh` for each control language; `tcp.ts` — shared TCP helpers
 - `ftp.ts` — the small FTP server; `sampleFiles.ts` — the sample programs
 - `profiles.ts` — the 6 machines
 - `options.ts` — the command-line options; `network.ts` — the addresses for `--lan`

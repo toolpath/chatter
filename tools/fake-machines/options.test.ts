@@ -3,7 +3,7 @@ import { readOptions } from './options.js';
 
 describe('readOptions', () => {
   it('gives the defaults without options', () => {
-    expect(readOptions([])).toEqual({ speed: 5, add: false, api: 'http://localhost:3001', lan: false, slowStartSeconds: 10, replyDelaySeconds: 0 });
+    expect(readOptions([])).toEqual({ speed: 5, add: false, api: 'http://localhost:3001', lan: false, slowStartSeconds: 10, replyDelaySeconds: 0, ssh: false });
   });
 
   it('reads --lan', () => {
@@ -12,8 +12,12 @@ describe('readOptions', () => {
 
   it('reads --speed, --add and --api together with --lan', () => {
     expect(readOptions(['--lan', '--speed', '10', '--add', '--api', 'http://chatter.local:3001'])).toEqual({
-      speed: 10, add: true, api: 'http://chatter.local:3001', lan: true, slowStartSeconds: 10, replyDelaySeconds: 0,
+      speed: 10, add: true, api: 'http://chatter.local:3001', lan: true, slowStartSeconds: 10, replyDelaySeconds: 0, ssh: false,
     });
+  });
+
+  it('reads --ssh', () => {
+    expect(readOptions(['--ssh']).ssh).toBe(true);
   });
 
   it('stops when --speed is not a number above 0', () => {

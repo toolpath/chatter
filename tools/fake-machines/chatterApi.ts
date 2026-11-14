@@ -34,11 +34,11 @@ const STOPPING_REPLIES: Record<number, string> = {
 
 class StopAdding extends Error {}
 
-async function addMachine(api: string, login: ChatterLogin, profile: MachineProfile, host: string): Promise<void> {
+async function addMachine(api: string, login: ChatterLogin, profile: MachineProfile, host: string, ssh: boolean): Promise<void> {
   const response = await fetch(`${api}/api/machines`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: basicAuthHeader(login) },
-    body: JSON.stringify(machineRequest(profile, host)),
+    body: JSON.stringify(machineRequest(profile, host, ssh)),
   });
   const stopReason = STOPPING_REPLIES[response.status];
   if (stopReason) throw new StopAdding(stopReason);
@@ -49,9 +49,9 @@ async function addMachine(api: string, login: ChatterLogin, profile: MachineProf
 }
 
 /** Add each machine at `host` to Chatter. A 409 reply means it is already there. */
-export async function addToChatter(api: string, login: ChatterLogin, profiles: MachineProfile[], host: string): Promise<void> {
+export async function addToChatter(api: string, login: ChatterLogin, profiles: MachineProfile[], host: string, ssh = false): Promise<void> {
   try {
-    for (const profile of profiles) await addMachine(api, login, profile, host);
+    for (const profile of profiles) await addMachine(api, login, profile, host, ssh);
   } catch (error) {
     if (!(error instanceof StopAdding)) throw error;
     console.error(`  ${error.message}`);

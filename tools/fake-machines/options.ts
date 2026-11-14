@@ -13,6 +13,8 @@ export interface CliOptions {
   slowStartSeconds: number;
   /** How long each answer of the Brother and Haas controls takes after the slow start, like a busy control. 0 is at once. */
   replyDelaySeconds: number;
+  /** The HEIDENHAIN fakes answer LSV2 only through SSH, like newer TNC software */
+  ssh: boolean;
 }
 
 export function readOptions(args: string[]): CliOptions {
@@ -36,5 +38,6 @@ export function readOptions(args: string[]): CliOptions {
     lan: args.includes('--lan'),
     slowStartSeconds,
     replyDelaySeconds,
+    ssh: args.includes('--ssh'),
   };
 }

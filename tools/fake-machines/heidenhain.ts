@@ -178,6 +178,19 @@ function systemParameters(): Buffer {
   return payload;
 }
 
+/**
+ * A TNC that takes LSV2 only through SSH: it takes the TCP connection on port 19000, but never answers.
+ * (Seen on a real TNC 640; pyLSV2 gets no answer either.)
+ */
+export function startSilentLsv2Server(host: string, port: number): net.Server {
+  const server = net.createServer(socket => {
+    socket.on('data', () => undefined);
+    socket.on('error', () => socket.destroy());
+  });
+  server.listen(port, host);
+  return server;
+}
+
 export function startHeidenhainServer(simulator: MachineSimulator, control: HeidenhainControl, host: string, port: number): net.Server {
   const server = net.createServer(socket => {
     const session = new Lsv2Session(control, simulator);

@@ -25,7 +25,13 @@ export interface BrotherProfile extends BaseProfile { kind: 'brother'; port: num
 export interface HaasProfile extends BaseProfile { kind: 'haas'; dataPort: number; queryPort: number }
 export interface MTConnectProfile extends BaseProfile { kind: 'mtconnect'; port: number; identity: AgentIdentity }
 
-export interface HeidenhainProfile extends BaseProfile { kind: 'heidenhain'; port: number; control: HeidenhainControl }
+export interface HeidenhainProfile extends BaseProfile {
+  kind: 'heidenhain';
+  port: number;
+  control: HeidenhainControl;
+  /** The SSH port with --ssh. A real control uses 22, but the fakes share one computer. */
+  sshPort: number;
+}
 
 export type MachineProfile = BrotherProfile | HaasProfile | MTConnectProfile | HeidenhainProfile;
 
@@ -58,8 +64,14 @@ const HEIDENHAIN_ALARMS: Alarm[] = [
   { code: '1050', text: 'Coolant level low' },
 ];
 
-/** The body for POST /api/machines: the machine at `host` */
-export function machineRequest(profile: MachineProfile, host: string): AddMachineRequest {
+/**
+ * The body for POST /api/machines: the machine at `host`.
+ * With `ssh`, a HEIDENHAIN fake is added with the SSH tunnel and the fake's password login.
+ */
+export function machineRequest(profile: MachineProfile, host: string, ssh = false): AddMachineRequest {
+  if (ssh && profile.kind === 'heidenhain') {
+    return { ...profile.request, host, sshTunnel: true, sshPort: profile.sshPort, sshUser: 'user', sshPassword: 'user' };
+  }
   return { ...profile.request, host };
 }
 
@@ -121,6 +133,7 @@ export const PROFILES: MachineProfile[] = [
     name: 'Fake HEIDENHAIN TNC 640',
     port: 19000,
     control: 'TNC640',
+    sshPort: 2222,
     programs: HEAVY_PROGRAMS,
     alarms: HEIDENHAIN_ALARMS,
     ftpPort: 2125,
@@ -133,6 +146,7 @@ export const PROFILES: MachineProfile[] = [
     name: 'Fake HEIDENHAIN iTNC 530',
     port: 19001,
     control: 'iTNC530',
+    sshPort: 2223,
     programs: HIGH_SPEED_PROGRAMS,
     alarms: HEIDENHAIN_ALARMS,
     ftpPort: 2126,
