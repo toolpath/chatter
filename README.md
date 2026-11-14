@@ -19,7 +19,7 @@
 ## Features
 
 - **Live machine status:** running, idle, alarm, or offline, with the program, tool, spindle speed, spindle load, and part count
-- **Machines:** Brother, Haas, FANUC, Siemens SINUMERIK, and any machine with an MTConnect agent. Chatter can scan your network to find them.
+- **Machines:** Brother, Haas, FANUC, Siemens SINUMERIK, HEIDENHAIN TNC, and any machine with an MTConnect agent. Chatter can scan your network to find them.
 - **History and reports:** one year of machine history, with charts, running time, parts made, and alarms
 - **File transfer:** browse, send, download, and delete the program files on the machines, with an upload history
 - **Users and roles:** Viewer, Operator, and Admin accounts
@@ -39,7 +39,7 @@ Open the newest release on the GitHub [**Releases**](../../releases) page. The t
 
 | Section | Pages |
 |---------|-------|
-| Guide | [Get started](https://toolpath.github.io/chatter/guide/get-started) · [AI agent skills](https://toolpath.github.io/chatter/guide/ai-agents) · [FANUC machines](https://toolpath.github.io/chatter/guide/fanuc) · [Siemens machines](https://toolpath.github.io/chatter/guide/siemens) · [Alerts](https://toolpath.github.io/chatter/guide/alerts) · [Custom alert queries](https://toolpath.github.io/chatter/guide/custom-alert-queries) · [Notifications](https://toolpath.github.io/chatter/guide/notifications) · [Update Chatter](https://toolpath.github.io/chatter/guide/update) · [Server logs](https://toolpath.github.io/chatter/guide/logs) · [Use HTTPS](https://toolpath.github.io/chatter/guide/https) · [Security](https://toolpath.github.io/chatter/security) |
+| Guide | [Get started](https://toolpath.github.io/chatter/guide/get-started) · [AI agent skills](https://toolpath.github.io/chatter/guide/ai-agents) · [FANUC machines](https://toolpath.github.io/chatter/guide/fanuc) · [Siemens machines](https://toolpath.github.io/chatter/guide/siemens) · [HEIDENHAIN machines](https://toolpath.github.io/chatter/guide/heidenhain) · [Alerts](https://toolpath.github.io/chatter/guide/alerts) · [Custom alert queries](https://toolpath.github.io/chatter/guide/custom-alert-queries) · [Notifications](https://toolpath.github.io/chatter/guide/notifications) · [Update Chatter](https://toolpath.github.io/chatter/guide/update) · [Server logs](https://toolpath.github.io/chatter/guide/logs) · [Use HTTPS](https://toolpath.github.io/chatter/guide/https) · [Security](https://toolpath.github.io/chatter/security) |
 | Hardware | [3D printed case](https://toolpath.github.io/chatter/hardware/case) |
 | Develop | [Run from source](https://toolpath.github.io/chatter/develop/) · [Fake machines](https://toolpath.github.io/chatter/develop/fake-machines) · [Pi card image](https://toolpath.github.io/chatter/develop/pi-image) |
 | API | [Overview](https://toolpath.github.io/chatter/api/) · [Login and settings](https://toolpath.github.io/chatter/api/auth-and-settings) · [Machines and files](https://toolpath.github.io/chatter/api/machines) · [History and alerts](https://toolpath.github.io/chatter/api/history) · [Notifications](https://toolpath.github.io/chatter/api/notifications) · [FANUC library and updates](https://toolpath.github.io/chatter/api/admin) · [Live events](https://toolpath.github.io/chatter/api/live-events) |

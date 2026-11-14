@@ -46,6 +46,7 @@ export default defineConfig({
           { text: 'AI agent skills', link: '/guide/ai-agents' },
           { text: 'FANUC machines', link: '/guide/fanuc' },
           { text: 'Siemens machines', link: '/guide/siemens' },
+          { text: 'HEIDENHAIN machines', link: '/guide/heidenhain' },
           { text: 'Alerts', link: '/guide/alerts' },
           { text: 'Custom alert queries', link: '/guide/custom-alert-queries' },
           { text: 'Notifications', link: '/guide/notifications' },

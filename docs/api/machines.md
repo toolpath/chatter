@@ -31,7 +31,7 @@
 
 **Validation:**
 - `type`, `name`, and `host` are required
-- `type` is `brother`, `haas`, `mtconnect`, `fanuc`, or `siemens`
+- `type` is `brother`, `haas`, `mtconnect`, `fanuc`, `siemens`, or `heidenhain`
 - `host` must be a valid IPv4 address
 - Each port must be 1 to 65535
 - Two machines cannot have the same IP address and the same data port (`409`)
@@ -45,6 +45,7 @@ The data port of each type, and its default:
 | MTConnect | `mtConnectPort` (and `mtConnectDeviceId`) | `5000` |
 | FANUC | `focasPort` | `8193` |
 | Siemens | `opcuaPort` | `4840` |
+| HEIDENHAIN | `lsv2Port` | `19000` |
 
 ### FTP login
 
@@ -65,6 +66,11 @@ A Siemens machine also takes `opcuaUser`, `opcuaPassword`, and `opcuaSecurity` (
 - `macros` are R parameters: `{ "location": 5 }` reads `R5`.
 
 See [Siemens machines](../guide/siemens.md).
+
+### HEIDENHAIN
+
+A HEIDENHAIN machine takes only `lsv2Port` besides the FTP login. It has no macros: LSV2 does not give them.
+See [HEIDENHAIN machines](../guide/heidenhain.md).
 
 ## Find machines (Admin)
 

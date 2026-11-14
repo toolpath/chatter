@@ -16,7 +16,7 @@ features:
   - title: Live machine status
     details: Running, idle, alarm, or offline, with the program, tool, spindle speed, spindle load, and part count.
   - title: Machines
-    details: Brother, Haas, FANUC, Siemens SINUMERIK, and any machine with an MTConnect agent. Chatter can scan your network to find them.
+    details: Brother, Haas, FANUC, Siemens SINUMERIK, HEIDENHAIN TNC, and any machine with an MTConnect agent. Chatter can scan your network to find them.
   - title: History and reports
     details: One year of machine history, with charts, running time, parts made, and alarms.
   - title: File transfer
