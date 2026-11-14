@@ -17,9 +17,16 @@
  *   --plc <addr>          OPT-IN, needs the PLCDEBUG login: read one PLC operand, e.g. D17032 (double word,
  *                         byte address), W1024, B10 or M2000 (marker). Repeat for more. Read only.
  *
- * Newer controls may accept LSV2 only through SSH. Then open a tunnel in another terminal and probe through it:
- *   ssh -N -L 19000:127.0.0.1:19000 user@<host>
- *   npx tsx scripts/heidenhain-probe.ts 127.0.0.1
+ *   --ssh-key <file>      reach LSV2 through an SSH tunnel, logging in with this private key file (OpenSSH/PEM)
+ *   --ssh-password <pw>   ... or with this password (the key is tried first when both are given)
+ *   --ssh-passphrase <p>  the passphrase of the private key
+ *   --ssh-user <name>     SSH user (default "user", as on a TNC)
+ *   --ssh-port <n>        SSH port (default 22)
+ *
+ * Newer controls accept TCP on port 19000 but never answer LSV2: they take LSV2 only through SSH.
+ * Any --ssh-* option turns the tunnel on, the way Chatter's connector does it: log in over SSH and forward
+ * a channel to 127.0.0.1:<port> on the control. For example:
+ *   npx tsx scripts/heidenhain-probe.ts 192.168.1.80 --ssh-key ~/.ssh/tnc_ed25519
  *
  * WHAT IT SENDS (enforced by ALLOWED_COMMANDS below; anything else throws before it reaches the socket):
  *   A_LG  log in: INSPECT, then DNC, and PLCDEBUG only with --plc. No password is sent.
@@ -40,8 +47,9 @@
  * [error type][error code].
  */
 
-import net from 'net';
-import { writeFileSync } from 'fs';
+import { readFileSync, writeFileSync } from 'fs';
+import type { Duplex } from 'stream';
+import { openSshTunnel, openTcpStream, type Lsv2Stream, type SshTunnelOptions } from '../src/machines/heidenhain/lsv2Transport.js';
 
 // ============================================
 // Arguments
@@ -57,12 +65,15 @@ interface Options {
   watchSeconds: number;
   intervalMs: number;
   plc: string[];
+  /** Set when any --ssh-* option is given */
+  ssh?: SshTunnelOptions;
 }
 
 function usage(message?: string): never {
   if (message) console.error(message);
   console.error('Usage: npx tsx scripts/heidenhain-probe.ts <host> [--port 19000] [--timeout 5000] [--out file.json]');
   console.error('       [--no-dnc] [--no-buffer] [--watch <s>] [--interval <ms>] [--plc D17032 ...]');
+  console.error('       [--ssh-key <file>] [--ssh-password <pw>] [--ssh-passphrase <p>] [--ssh-user user] [--ssh-port 22]');
   process.exit(2);
 }
 
@@ -71,6 +82,7 @@ function parseArgs(argv: string[]): Options {
   const options: Omit<Options, 'host' | 'out'> & { out?: string } = {
     port: 19000, timeoutMs: 5000, dnc: true, buffer: true, watchSeconds: 0, intervalMs: 1000, plc: [],
   };
+  const ssh: Partial<SshTunnelOptions> = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = (): string => {
@@ -92,6 +104,11 @@ function parseArgs(argv: string[]): Options {
       case '--watch': options.watchSeconds = number(); break;
       case '--interval': options.intervalMs = Math.max(200, number()); break;
       case '--plc': options.plc.push(value()); break;
+      case '--ssh-key': ssh.privateKey = readFileSync(value(), 'utf8'); break;
+      case '--ssh-password': ssh.password = value(); break;
+      case '--ssh-passphrase': ssh.passphrase = value(); break;
+      case '--ssh-user': ssh.username = value(); break;
+      case '--ssh-port': ssh.port = number(); break;
       case '--help': case '-h': usage();
       default:
         if (arg.startsWith('--')) usage(`Unknown option ${arg}`);
@@ -101,7 +118,13 @@ function parseArgs(argv: string[]): Options {
   const host = positional[0];
   if (!host) usage('Give the host (IP address) of the control');
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  return { ...options, host, out: options.out ?? `heidenhain-probe-${host}-${stamp}.json` };
+  const useSsh = Object.keys(ssh).length > 0;
+  return {
+    ...options,
+    host,
+    out: options.out ?? `heidenhain-probe-${host}-${stamp}.json`,
+    ssh: useSsh ? { ...ssh, port: ssh.port ?? 22, username: ssh.username ?? 'user' } : undefined,
+  };
 }
 
 // ============================================
@@ -214,37 +237,37 @@ function u32(n: number): Buffer {
 }
 
 class Lsv2Connection {
-  private socket: net.Socket | null = null;
+  private socket: Duplex | null = null;
+  private opened: Lsv2Stream | null = null;
   private received = Buffer.alloc(0);
   private waiter: { resolve: (t: Telegram) => void; reject: (e: Error) => void } | null = null;
   private closedError: Error | null = null;
   /** The biggest telegram the control accepts from us; the answers are framed by their length either way */
   bufferSize = 256;
 
-  constructor(private readonly host: string, private readonly port: number, private readonly timeoutMs: number) {}
+  /** The SSH host key fingerprint, when the probe goes through SSH */
+  hostKey: string | undefined;
 
-  connect(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const socket = net.createConnection({ host: this.host, port: this.port });
-      const timer = setTimeout(() => {
-        socket.destroy();
-        reject(new Error(`no TCP connection to ${this.host}:${this.port} within ${this.timeoutMs} ms`));
-      }, this.timeoutMs);
-      socket.once('connect', () => {
-        clearTimeout(timer);
-        this.socket = socket;
-        this.received = Buffer.alloc(0);
-        this.closedError = null;
-        resolve();
-      });
-      socket.once('error', error => {
-        clearTimeout(timer);
-        reject(error);
-      });
-      socket.on('data', chunk => this.onData(chunk));
-      socket.on('error', error => this.fail(error));
-      socket.on('close', () => this.fail(new Error('connection closed by the control')));
-    });
+  constructor(
+    private readonly host: string,
+    private readonly port: number,
+    private readonly timeoutMs: number,
+    private readonly ssh?: SshTunnelOptions,
+  ) {}
+
+  async connect(): Promise<void> {
+    const opened = this.ssh
+      ? await openSshTunnel(this.host, this.port, this.ssh, this.timeoutMs)
+      : await openTcpStream(this.host, this.port, this.timeoutMs);
+    const socket = opened.stream;
+    this.opened = opened;
+    this.socket = socket;
+    this.hostKey = opened.hostKey;
+    this.received = Buffer.alloc(0);
+    this.closedError = null;
+    socket.on('data', (chunk: Buffer) => this.onData(chunk));
+    socket.on('error', (error: Error) => this.fail(error));
+    socket.on('close', () => this.fail(new Error(this.ssh ? 'the SSH tunnel closed' : 'connection closed by the control')));
   }
 
   private onData(chunk: Buffer): void {
@@ -269,6 +292,8 @@ class Lsv2Connection {
   private fail(error: Error): void {
     this.closedError = error;
     this.socket = null;
+    this.opened?.close();
+    this.opened = null;
     const waiter = this.waiter;
     this.waiter = null;
     waiter?.reject(error);
@@ -306,8 +331,9 @@ class Lsv2Connection {
   }
 
   close(): void {
-    this.socket?.destroy();
     this.socket = null;
+    this.opened?.close();
+    this.opened = null;
   }
 }
 
@@ -581,22 +607,39 @@ async function readErrors(con: Lsv2Connection): Promise<unknown> {
 
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
-  const con = new Lsv2Connection(options.host, options.port, options.timeoutMs);
+  const con = new Lsv2Connection(options.host, options.port, options.timeoutMs, options.ssh);
   summary.target = `${options.host}:${options.port}`;
+  summary.ssh = options.ssh ? { user: options.ssh.username, port: options.ssh.port, key: Boolean(options.ssh.privateKey) } : false;
   summary.startedAt = new Date().toISOString();
-  console.log(`HEIDENHAIN LSV2 probe (read-only) -> ${options.host}:${options.port}`);
+  console.log(`HEIDENHAIN LSV2 probe (read-only) -> ${options.host}:${options.port}`
+    + (options.ssh ? ` through SSH as ${options.ssh.username}@${options.host}:${options.ssh.port}` : ''));
 
   try {
     await openSession(con);
   } catch (error) {
     console.error(`Cannot connect: ${(error as Error).message}`);
-    console.error('Check: the control is on, the IP, port 19000 open in the control firewall, LSV2/DNC access allowed,');
-    console.error('or the control wants SSH (see the header of this script for a tunnel).');
+    if (!options.ssh) console.error('Check: the control is on, the IP, and port 19000 open in the control firewall.');
     summary.connectError = (error as Error).message;
     save(options);
     process.exit(1);
   }
   summary.inspectLogin = results.some(r => r.step === 'login INSPECT' && r.ok);
+  if (con.hostKey) {
+    summary.sshHostKey = con.hostKey;
+    console.log(`       SSH host key: ${con.hostKey}`);
+  }
+  if (!summary.inspectLogin) {
+    const refused = results.find(r => r.step === 'login INSPECT')?.answer === 'T_ER';
+    console.error(refused
+      ? 'The control refused the INSPECT login.'
+      : options.ssh
+        ? 'The control did not answer LSV2 through the SSH tunnel: check the LSV2 port, or whether another client holds the session.'
+        : 'The control did not answer LSV2 — it may require LSV2 through SSH (try --ssh-key or --ssh-password), '
+          + 'or another client holds the session.');
+    con.close();
+    save(options);
+    process.exit(1);
+  }
 
   console.log('\nVersion and system info');
   const version = await step(con, 'version (R_VR)', 'R_VR', Buffer.alloc(0), 'S_VR', decodeVersion);

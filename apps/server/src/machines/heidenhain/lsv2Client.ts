@@ -1,4 +1,4 @@
-import net from 'net';
+import type { Duplex } from 'stream';
 import {
   bufferSizeFor,
   controlFamily,
@@ -30,6 +30,7 @@ import {
   type SpindleTool,
   type Telegram,
 } from './lsv2Protocol.js';
+import { openSshTunnel, openTcpStream, type Lsv2Stream, type SshTunnelOptions } from './lsv2Transport.js';
 
 /** At most this many errors are read from the error list in one poll */
 const MAX_NC_ERRORS = 50;
@@ -39,17 +40,32 @@ const ALLOWED_SYSTEM_COMMANDS = new Set<number>(SET_BUFFER_COMMANDS.map(option =
 
 export interface Lsv2ConnectionOptions {
   host: string;
+  /** The LSV2 port: on the network, or on the control's own 127.0.0.1 through the SSH tunnel */
   port: number;
   /** The time limit to connect, and for each answer */
   timeoutMs: number;
+  /** Reach the LSV2 port through an SSH tunnel */
+  ssh?: SshTunnelOptions;
+}
+
+/** Open the byte stream to the LSV2 port, straight or through SSH */
+export function openLsv2Stream(options: Lsv2ConnectionOptions): Promise<Lsv2Stream> {
+  return options.ssh
+    ? openSshTunnel(options.host, options.port, options.ssh, options.timeoutMs)
+    : openTcpStream(options.host, options.port, options.timeoutMs);
 }
 
 /**
- * One TCP connection to the LSV2 port of a control. It sends one telegram at a time and waits for the answer.
- * A timeout or a socket error closes the connection: after a lost answer, the next bytes could belong to it.
+ * One connection to the LSV2 port of a control: a TCP socket, or a channel of an SSH tunnel.
+ * It sends one telegram at a time and waits for the answer.
+ * A timeout or a stream error closes the connection (and the SSH tunnel under it):
+ * after a lost answer, the next bytes could belong to it.
  */
 export class Lsv2Connection {
-  private socket: net.Socket | null = null;
+  private socket: Duplex | null = null;
+  private closeStream: (() => void) | null = null;
+  /** The SSH host key fingerprint of the control, when the connection goes through SSH */
+  hostKey: string | undefined;
   private readonly reader = new TelegramReader();
   private waiting: { resolve: (telegram: Telegram) => void; reject: (error: Error) => void } | null = null;
   /** Requests wait here, so only one is on the wire at a time */
@@ -57,38 +73,31 @@ export class Lsv2Connection {
   /** The biggest telegram the control takes from us */
   private bufferSize = DEFAULT_BUFFER_SIZE;
 
-  constructor(private readonly options: Lsv2ConnectionOptions) {}
+  constructor(
+    private readonly options: Lsv2ConnectionOptions,
+    private readonly openStream: (options: Lsv2ConnectionOptions) => Promise<Lsv2Stream> = openLsv2Stream,
+  ) {}
 
   get isOpen(): boolean {
     return this.socket !== null;
   }
 
-  connect(): Promise<void> {
+  async connect(): Promise<void> {
     this.close();
-    return new Promise((resolve, reject) => {
-      const socket = net.createConnection({ host: this.options.host, port: this.options.port });
-      const timer = setTimeout(() => {
-        socket.destroy();
-        reject(new Error(`No answer from ${this.options.host}:${this.options.port} within ${this.options.timeoutMs} ms`));
-      }, this.options.timeoutMs);
-
-      socket.once('connect', () => {
-        clearTimeout(timer);
-        this.socket = socket;
-        this.reader.clear();
-        resolve();
-      });
-      socket.on('data', chunk => {
-        if (this.socket === socket) this.onData(chunk);
-      });
-      socket.on('error', error => {
-        clearTimeout(timer);
-        if (this.socket === socket) this.fail(error);
-        else reject(error);
-      });
-      socket.on('close', () => {
-        if (this.socket === socket) this.fail(new Error('The control closed the connection'));
-      });
+    const opened = await this.openStream(this.options);
+    const socket = opened.stream;
+    this.socket = socket;
+    this.closeStream = opened.close;
+    this.hostKey = opened.hostKey;
+    this.reader.clear();
+    socket.on('data', (chunk: Buffer) => {
+      if (this.socket === socket) this.onData(chunk);
+    });
+    socket.on('error', (error: Error) => {
+      if (this.socket === socket) this.fail(error);
+    });
+    socket.on('close', () => {
+      if (this.socket === socket) this.fail(new Error(this.options.ssh ? 'The SSH tunnel to the control closed' : 'The control closed the connection'));
     });
   }
 
@@ -105,11 +114,17 @@ export class Lsv2Connection {
   }
 
   close(): void {
-    const socket = this.socket;
     this.socket = null;
     this.reader.clear();
-    socket?.destroy();
+    this.endStream();
     this.rejectWaiting(new Error('Connection closed'));
+  }
+
+  /** Close the stream, and the SSH connection under it */
+  private endStream(): void {
+    const closeStream = this.closeStream;
+    this.closeStream = null;
+    closeStream?.();
   }
 
   private async send(command: string, payload: Buffer, expected: string): Promise<Buffer> {
@@ -159,8 +174,8 @@ export class Lsv2Connection {
   }
 
   private fail(error: Error): void {
-    this.socket?.destroy();
     this.socket = null;
+    this.endStream();
     this.reader.clear();
     this.rejectWaiting(error);
   }
@@ -185,6 +200,8 @@ export interface Lsv2Session {
   readonly version: ControlVersion;
   readonly family: ControlFamily;
   readonly isOpen: boolean;
+  /** The SSH host key fingerprint of the control, when the session goes through an SSH tunnel */
+  readonly hostKey?: string;
   readExecMode(): Promise<string>;
   readProgramStatus(): Promise<string>;
   readProgramStack(): Promise<ProgramStack>;
@@ -195,7 +212,10 @@ export interface Lsv2Session {
   close(): void;
 }
 
-export type OpenLsv2Session = (options: Lsv2ConnectionOptions) => Promise<Lsv2Session>;
+export type OpenLsv2Session = (
+  options: Lsv2ConnectionOptions,
+  openStream?: (options: Lsv2ConnectionOptions) => Promise<Lsv2Stream>,
+) => Promise<Lsv2Session>;
 
 class ConnectedSession implements Lsv2Session {
   constructor(
@@ -209,6 +229,10 @@ class ConnectedSession implements Lsv2Session {
 
   get isOpen(): boolean {
     return this.connection.isOpen;
+  }
+
+  get hostKey(): string | undefined {
+    return this.connection.hostKey;
   }
 
   async readExecMode(): Promise<string> {
@@ -260,11 +284,13 @@ class ConnectedSession implements Lsv2Session {
  * Connect and log in: INSPECT, read the version, agree on the telegram size, then DNC.
  * Fails when the DNC login is refused, because the run status needs it.
  */
-export const openLsv2Session: OpenLsv2Session = async options => {
-  const connection = new Lsv2Connection(options);
+export const openLsv2Session: OpenLsv2Session = (options, openStream = openLsv2Stream) =>
+  openSessionOn(new Lsv2Connection(options, openStream), options);
+
+async function openSessionOn(connection: Lsv2Connection, options: Lsv2ConnectionOptions): Promise<Lsv2Session> {
   await connection.connect();
   try {
-    await connection.request('A_LG', cString(LOGIN.INSPECT), 'T_OK');
+    await loginInspect(connection, options);
     const version = decodeVersion(await connection.request('R_VR', Buffer.alloc(0), 'S_VR'));
     await agreeOnBufferSize(connection);
     try {
@@ -281,7 +307,23 @@ export const openLsv2Session: OpenLsv2Session = async options => {
     connection.close();
     throw error;
   }
-};
+}
+
+/**
+ * The first login. A control that takes TCP on port 19000 but never answers (or closes the connection)
+ * wants LSV2 through SSH, or another client holds its LSV2 session: say so, rather than a bare timeout.
+ */
+async function loginInspect(connection: Lsv2Connection, options: Lsv2ConnectionOptions): Promise<void> {
+  try {
+    await connection.request('A_LG', cString(LOGIN.INSPECT), 'T_OK');
+  } catch (error) {
+    if (error instanceof Lsv2Refused) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(options.ssh
+      ? `The control did not answer LSV2 through the SSH tunnel (${reason}). Check the LSV2 port, or whether another client holds the session.`
+      : `The control did not answer LSV2 (${reason}). It may need LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.`);
+  }
+}
 
 /** A bigger telegram size lets long program paths through. When the control does not tell its limit, 256 stays. */
 async function agreeOnBufferSize(connection: Lsv2Connection): Promise<void> {

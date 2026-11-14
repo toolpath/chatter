@@ -2,17 +2,9 @@ import net from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkReadOnly, openLsv2Session, type Lsv2Session } from './lsv2Client.js';
 import { encodeTelegram, Lsv2Refused, TelegramReader, u16, type Telegram } from './lsv2Protocol.js';
+import { refuse, systemParameters, tnc640, type Lsv2Answer } from './testSupport.js';
 
-type Answer = (telegram: Telegram) => Buffer | null;
-
-const ok = () => encodeTelegram('T_OK');
-const refuse = (code: number) => encodeTelegram('T_ER', Buffer.from([1, code]));
-
-function systemParameters(maxBlockLength: number): Buffer {
-  const payload = Buffer.alloc(120);
-  payload.writeUInt16BE(maxBlockLength, 98);
-  return encodeTelegram('S_PR', payload);
-}
+type Answer = Lsv2Answer;
 
 /** A small LSV2 server on this computer. `answer` replies to each telegram; null sends nothing. */
 class TestControl {
@@ -56,27 +48,6 @@ class TestControl {
   commands(): string[] {
     return this.received.map(telegram => `${telegram.command} ${telegram.payload.toString('latin1')}`.trim());
   }
-}
-
-/** A TNC 640 with the DNC option, running PART.h */
-function tnc640(overrides: Partial<Record<string, Answer>> = {}): Answer {
-  return telegram => {
-    const login = telegram.payload.toString('latin1').replace(/\0/g, '');
-    const key = telegram.command === 'A_LG' ? `A_LG ${login}` : telegram.command === 'R_RI' ? `R_RI ${telegram.payload.readUInt16BE(0)}` : telegram.command;
-    const override = overrides[key];
-    if (override) return override(telegram);
-    switch (key) {
-      case 'A_LG INSPECT':
-      case 'A_LG DNC':
-      case 'C_CC': return ok();
-      case 'R_VR': return encodeTelegram('S_VR', Buffer.from('TNC640\x00340595 10 SP2\x00PLC\x00000\x00', 'latin1'));
-      case 'R_PR': return systemParameters(4096);
-      case 'R_RI 23': return encodeTelegram('S_RI', u16(4));
-      case 'R_RI 26': return encodeTelegram('S_RI', u16(0));
-      case 'R_RI 27': return refuse(22);
-      default: return refuse(22);
-    }
-  };
 }
 
 describe('openLsv2Session', () => {
