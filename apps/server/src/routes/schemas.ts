@@ -19,6 +19,9 @@ const MAX_PORT = 65535;
 const MAX_USERNAME_LENGTH = 64;
 const MAX_MACHINE_ID_LENGTH = 200;
 const MAX_OPCUA_TEXT_LENGTH = 200;
+const MAX_SSH_TEXT_LENGTH = 200;
+/** An RSA 4096 key in OpenSSH form is about 3.4 kB */
+const MAX_SSH_KEY_LENGTH = 16_000;
 
 const ipv4 = z.string({ error: BAD_IP }).trim().refine(isValidIPv4, BAD_IP);
 const port = (name: string) => {
@@ -54,6 +57,12 @@ const machineSettings = {
   opcuaPassword: text('opcuaPassword').max(MAX_OPCUA_TEXT_LENGTH, 'opcuaPassword is too long').optional(),
   opcuaSecurity: z.enum(OPCUA_SECURITY_MODES, { error: 'opcuaSecurity must be "none" or "signAndEncrypt"' }).optional(),
   lsv2Port: port('lsv2Port').optional(),
+  sshTunnel: z.boolean({ error: 'sshTunnel must be true or false' }).optional(),
+  sshPort: port('sshPort').optional(),
+  sshUser: text('sshUser').max(MAX_SSH_TEXT_LENGTH, 'sshUser is too long').optional(),
+  sshPassword: text('sshPassword').max(MAX_SSH_TEXT_LENGTH, 'sshPassword is too long').optional(),
+  sshPrivateKey: text('sshPrivateKey').max(MAX_SSH_KEY_LENGTH, 'sshPrivateKey is too long').optional(),
+  sshPassphrase: text('sshPassphrase').max(MAX_SSH_TEXT_LENGTH, 'sshPassphrase is too long').optional(),
 };
 
 export const addMachineSchema = z.object({
@@ -71,6 +80,7 @@ export const updateMachineSchema = z.object({
   toolNumberVariable: numberOrText('toolNumberVariable').optional(),
   partCounterVariable: numberOrText('partCounterVariable').optional(),
   ignoredMessageTypes: z.array(z.number().int(), { error: 'ignoredMessageTypes must be a list of numbers' }).optional(),
+  sshHostKey: z.literal('', { error: 'sshHostKey can only be "" (forget the saved host key)' }).optional(),
 }, NOT_AN_OBJECT);
 
 /** The thumbprint that the Admin saw: SHA-256, 64 hex digits */

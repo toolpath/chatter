@@ -148,3 +148,36 @@ describe('the HEIDENHAIN settings in the edit form', () => {
     expect(editFormFromMachine(testMachine({ type: 'heidenhain' } as never)).lsv2Port).toBe(19000);
   });
 });
+
+describe('the HEIDENHAIN SSH tunnel in the edit form', () => {
+  const tnc = testMachine({
+    type: 'heidenhain', lsv2Port: 19000, sshTunnel: true, sshUser: 'user', sshPort: 22,
+    hasSshPassword: false, hasSshPrivateKey: true, hasSshPassphrase: false, sshHostKey: 'SHA256:abc',
+  } as never);
+
+  it('fills the tunnel settings, with the secret boxes empty', () => {
+    expect(editFormFromMachine(tnc)).toMatchObject({
+      sshTunnel: true, sshUser: 'user', sshPort: 22, sshPassword: '', sshPrivateKey: '', sshPassphrase: '', forgetSshHostKey: false,
+    });
+  });
+
+  it('keeps the saved key when the box is empty, and sends a new or removed one', () => {
+    const form = editFormFromMachine(tnc);
+    const update = editFormToUpdate(form);
+    expect(update).not.toHaveProperty('sshPrivateKey');
+    expect(update).not.toHaveProperty('sshPassword');
+    expect(update).not.toHaveProperty('removeSshPrivateKey');
+    expect(update).not.toHaveProperty('sshHostKey');
+    expect(editFormToUpdate({ ...form, sshPrivateKey: 'KEY' }).sshPrivateKey).toBe('KEY');
+    expect(editFormToUpdate({ ...form, removeSshPrivateKey: true }).sshPrivateKey).toBe('');
+  });
+
+  it('forgets the saved host key only when asked', () => {
+    expect(editFormToUpdate({ ...editFormFromMachine(tnc), forgetSshHostKey: true }).sshHostKey).toBe('');
+  });
+
+  it('empties the typed secrets after a save', () => {
+    const saved = withoutPasswordChange({ ...editFormFromMachine(tnc), sshPassword: 'pw', sshPrivateKey: 'KEY', forgetSshHostKey: true });
+    expect(saved).toMatchObject({ sshPassword: '', sshPrivateKey: '', forgetSshHostKey: false, sshTunnel: true });
+  });
+});

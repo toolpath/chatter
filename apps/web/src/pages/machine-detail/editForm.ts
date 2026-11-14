@@ -1,9 +1,10 @@
 import { mustTypePasswordAgain } from '@local-chatter/shared';
 import type { Machine, MacroConfig, OpcUaSecurity } from '../../types';
 import { DEFAULT_LSV2_PORT, DEFAULT_MTCONNECT_PORT, DEFAULT_OPCUA_PORT } from '../../types';
+import { EMPTY_SSH_TUNNEL, type SshTunnelValues } from './SshTunnelFields';
 
 /** The values in the "Edit Machine" form. Each machine type uses only some of them. */
-export interface EditFormState {
+export interface EditFormState extends SshTunnelValues {
   name: string;
   host: string;
   dataPort: number;
@@ -34,8 +35,14 @@ export interface EditFormState {
   /** True after the user clicks "Remove password" */
   removeOpcuaPassword: boolean;
   opcuaSecurity: OpcUaSecurity;
-  // HEIDENHAIN-specific
+  // HEIDENHAIN-specific (the SSH tunnel values come from SshTunnelValues)
   lsv2Port: number;
+  /** True after the user clicks "Remove" next to a saved SSH secret */
+  removeSshPassword: boolean;
+  removeSshPrivateKey: boolean;
+  removeSshPassphrase: boolean;
+  /** True after the user clicks "Forget host key" */
+  forgetSshHostKey: boolean;
 }
 
 export const DEFAULT_PORTS = {
@@ -74,6 +81,11 @@ export const EMPTY_EDIT_FORM: EditFormState = {
   removeOpcuaPassword: false,
   opcuaSecurity: 'none',
   lsv2Port: DEFAULT_PORTS.lsv2,
+  ...EMPTY_SSH_TUNNEL,
+  removeSshPassword: false,
+  removeSshPrivateKey: false,
+  removeSshPassphrase: false,
+  forgetSshHostKey: false,
 };
 
 /** Fill the form from the machine's saved settings */
@@ -119,7 +131,13 @@ export function editFormFromMachine(machine: Machine): EditFormState {
         opcuaSecurity: machine.opcuaSecurity || 'none',
       };
     case 'heidenhain':
-      return { ...common, lsv2Port: machine.lsv2Port || DEFAULT_PORTS.lsv2 };
+      return {
+        ...common,
+        lsv2Port: machine.lsv2Port || DEFAULT_PORTS.lsv2,
+        sshTunnel: machine.sshTunnel ?? false,
+        sshUser: machine.sshUser || EMPTY_SSH_TUNNEL.sshUser,
+        sshPort: machine.sshPort || EMPTY_SSH_TUNNEL.sshPort,
+      };
   }
 }
 
@@ -139,13 +157,26 @@ function passwordChange(newPassword: string, remove: boolean): string | undefine
  * An empty password box keeps the saved password.
  */
 export function editFormToUpdate(form: EditFormState) {
-  const { ftpPassword, removeFtpPassword, opcuaPassword, removeOpcuaPassword, ...fields } = form;
+  const {
+    ftpPassword, removeFtpPassword, opcuaPassword, removeOpcuaPassword,
+    sshPassword, removeSshPassword, sshPrivateKey, removeSshPrivateKey, sshPassphrase, removeSshPassphrase, forgetSshHostKey,
+    ...fields
+  } = form;
   const newFtpPassword = passwordChange(ftpPassword, removeFtpPassword);
   const newOpcuaPassword = passwordChange(opcuaPassword, removeOpcuaPassword);
+  const newSshPassword = passwordChange(sshPassword, removeSshPassword);
+  const newSshPrivateKey = passwordChange(sshPrivateKey, removeSshPrivateKey);
+  const newSshPassphrase = passwordChange(sshPassphrase, removeSshPassphrase);
   return {
     ...fields,
+    // A secret is sent only when it changes: a new one, or "" to remove it
     ...(newFtpPassword !== undefined && { ftpPassword: newFtpPassword }),
     ...(newOpcuaPassword !== undefined && { opcuaPassword: newOpcuaPassword }),
+    ...(newSshPassword !== undefined && { sshPassword: newSshPassword }),
+    ...(newSshPrivateKey !== undefined && { sshPrivateKey: newSshPrivateKey }),
+    ...(newSshPassphrase !== undefined && { sshPassphrase: newSshPassphrase }),
+    // "" forgets the saved host key; the server takes no other value
+    ...(forgetSshHostKey && { sshHostKey: '' as const }),
     macros: form.macros.filter(macro => Number.isInteger(macro.location)),
     ignoredMessageTypes: form.ignoredMessageTypes
       .map(text => parseInt(text, 10))
@@ -155,7 +186,20 @@ export function editFormToUpdate(form: EditFormState) {
 
 /** After a save, the typed passwords are gone from the page. The server now has them. */
 export function withoutPasswordChange(form: EditFormState): EditFormState {
-  return { ...form, ftpPassword: '', removeFtpPassword: false, opcuaPassword: '', removeOpcuaPassword: false };
+  return {
+    ...form,
+    ftpPassword: '',
+    removeFtpPassword: false,
+    opcuaPassword: '',
+    removeOpcuaPassword: false,
+    sshPassword: '',
+    removeSshPassword: false,
+    sshPrivateKey: '',
+    removeSshPrivateKey: false,
+    sshPassphrase: '',
+    removeSshPassphrase: false,
+    forgetSshHostKey: false,
+  };
 }
 
 /** The text under a password box. It tells what happens to the password on save. */

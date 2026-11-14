@@ -5,7 +5,7 @@ import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector, type TrustCertificateResult } from '../machines/siemens/SiemensConnector.js';
-import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
+import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import { MachineRegistry, type ConnectorClass } from './MachineRegistry.js';
 import { PollScheduler, type ReconnectResult } from './PollScheduler.js';
@@ -379,6 +379,13 @@ export class HardwarePoller extends EventEmitter {
     });
     if (connector instanceof SiemensConnector) {
       connector.onTrustedThumbprintChange = thumbprint => this.saveServerThumbprint(connector.id, thumbprint);
+    }
+    if (connector instanceof HeidenhainConnector) {
+      // Trust on first use: the host key of the first SSH connection is saved, so a later change is refused
+      connector.on(SSH_HOST_KEY_LEARNED, (hostKey: string) => {
+        this.repository.update('heidenhain', connector.id, { sshHostKey: hostKey });
+        log.info('Saved the SSH host key of the control', { machine: connector.id, hostKey });
+      });
     }
     this.registry.add(connector);
   }

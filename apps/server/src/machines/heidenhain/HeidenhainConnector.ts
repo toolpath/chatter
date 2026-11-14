@@ -1,4 +1,4 @@
-import { DEFAULT_LSV2_PORT } from '@local-chatter/shared';
+import { DEFAULT_LSV2_PORT, DEFAULT_SSH_PORT, DEFAULT_SSH_USER } from '@local-chatter/shared';
 import { BaseMachineConnector, errorMessage } from '../BaseMachineConnector.js';
 import type {
   HeidenhainMachineConfig,
@@ -9,12 +9,28 @@ import type {
 } from '../../types/index.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import { openLsv2Session, type Lsv2Session, type OpenLsv2Session } from './lsv2Client.js';
+import type { SshTunnelOptions } from './lsv2Transport.js';
 import { isUnsupported, programFileName, type NcError } from './lsv2Protocol.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
 /** The values that a control may not offer. Once it says it does not know one, Chatter stops asking. */
 type OptionalValue = 'program' | 'overrides' | 'tool' | 'errors';
+
+/** The SSH tunnel settings. The secrets stay in the connector: getStatus() gives only whether each one is set. */
+export interface SshSettings {
+  enabled: boolean;
+  port: number;
+  username: string;
+  password: string;
+  privateKey: string;
+  passphrase: string;
+  /** The SHA256 fingerprint saved at the first connection; empty trusts the next key the control shows */
+  hostKey: string;
+}
+
+/** Emitted with the fingerprint when the first SSH connection learns the host key. The poller saves it. */
+export const SSH_HOST_KEY_LEARNED = 'sshHostKeyLearned';
 
 /** The alarm of the poll: undefined fields when Chatter cannot tell */
 interface AlarmValues {
@@ -28,6 +44,10 @@ interface AlarmValues {
  * The control needs the DNC option (#18) for the run status. Chatter only reads; it never sends a command
  * that changes the control (see READ_ONLY_COMMANDS in lsv2Protocol.ts).
  *
+ * Newer TNC software answers LSV2 only through SSH. With the SSH tunnel on, Chatter logs in over SSH (key or
+ * password) and runs LSV2 through a forwarded channel. The host key is trusted at the first connection
+ * and must stay the same after that.
+ *
  * LSV2 gives no spindle speed, spindle load or part counter. The part count is the number of programs
  * that ended normally (FINISHED) since Chatter started watching the machine.
  */
@@ -35,6 +55,7 @@ export class HeidenhainConnector extends BaseMachineConnector {
   readonly type: MachineType = 'heidenhain';
 
   public lsv2Port: number;
+  private ssh: SshSettings;
 
   private session: Lsv2Session | null = null;
   private data: HeidenhainMachineData = {};
@@ -55,14 +76,24 @@ export class HeidenhainConnector extends BaseMachineConnector {
 
     this.id = config.id || `heidenhain_${Date.now()}`;
     this.lsv2Port = config.lsv2Port || DEFAULT_LSV2_PORT;
+    this.ssh = {
+      enabled: config.sshTunnel ?? false,
+      port: config.sshPort || DEFAULT_SSH_PORT,
+      username: config.sshUser || DEFAULT_SSH_USER,
+      password: config.sshPassword || '',
+      privateKey: config.sshPrivateKey || '',
+      passphrase: config.sshPassphrase || '',
+      hostKey: config.sshHostKey || '',
+    };
   }
 
   async connect(): Promise<void> {
     this.disconnect();
     try {
-      this.session = await this.openSession({ host: this.host, port: this.lsv2Port, timeoutMs: this.timeout });
+      this.session = await this.openSession({ host: this.host, port: this.lsv2Port, timeoutMs: this.timeout, ssh: this.sshOptions() });
       this.connected = true;
       this.clearErrors();
+      this.learnHostKey(this.session.hostKey);
     } catch (error) {
       this.connected = false;
       this.addError(`Connection failed: ${errorMessage(error, 'Unknown connection error')}`);
@@ -73,6 +104,26 @@ export class HeidenhainConnector extends BaseMachineConnector {
     this.previousStatus = undefined;
     this.data.control = this.session.version.control || undefined;
     this.data.ncSoftware = this.session.version.ncSoftware || undefined;
+  }
+
+  /** The tunnel options, or undefined when LSV2 goes straight over TCP */
+  private sshOptions(): SshTunnelOptions | undefined {
+    if (!this.ssh.enabled) return undefined;
+    return {
+      port: this.ssh.port,
+      username: this.ssh.username,
+      password: this.ssh.password || undefined,
+      privateKey: this.ssh.privateKey || undefined,
+      passphrase: this.ssh.passphrase || undefined,
+      hostKey: this.ssh.hostKey || undefined,
+    };
+  }
+
+  /** Trust on first use: keep the host key of the first SSH connection, and tell the poller to save it */
+  private learnHostKey(hostKey: string | undefined): void {
+    if (!this.ssh.enabled || !hostKey || this.ssh.hostKey) return;
+    this.ssh.hostKey = hostKey;
+    this.emit(SSH_HOST_KEY_LEARNED, hostKey);
   }
 
   disconnect(): void {
@@ -191,6 +242,13 @@ export class HeidenhainConnector extends BaseMachineConnector {
       host: this.host,
       type: 'heidenhain',
       lsv2Port: this.lsv2Port,
+      sshTunnel: this.ssh.enabled,
+      sshPort: this.ssh.port,
+      sshUser: this.ssh.username,
+      hasSshPassword: this.ssh.password !== '',
+      hasSshPrivateKey: this.ssh.privateKey !== '',
+      hasSshPassphrase: this.ssh.passphrase !== '',
+      sshHostKey: this.ssh.hostKey,
       ftpPort: this.ftpPort,
       ftpUser: this.ftpUser,
       hasFtpPassword: this.hasFtpPassword,
@@ -228,6 +286,17 @@ export class HeidenhainConnector extends BaseMachineConnector {
   /** HEIDENHAIN has no macro variables over LSV2. The settings code calls this for every machine type. */
   updateMacros(): void {
     // Nothing to read
+  }
+
+  /**
+   * Change the SSH tunnel settings that are set; the next poll connects with them.
+   * An empty secret removes it; an empty host key forgets the saved one.
+   */
+  updateSshSettings(settings: Partial<SshSettings>): void {
+    for (const [key, value] of Object.entries(settings) as [keyof SshSettings, SshSettings[keyof SshSettings] | undefined][]) {
+      if (value !== undefined) (this.ssh as unknown as Record<string, unknown>)[key] = value;
+    }
+    this.disconnect();
   }
 
   /** The next poll connects on the new port */

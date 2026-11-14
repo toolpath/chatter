@@ -8,6 +8,7 @@ import type { MacroConfig, Machine, OpcUaSecurity } from '../../types';
 import { DEFAULT_MTCONNECT_PORT, opcuaSecurityWarning } from '../../types';
 import { DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, type EditFormState, type PasswordHint } from './editForm';
 import { TrustedCertificate } from './opcuaCertificate';
+import { SshTunnelFields, type SavedSshSettings, type SshTunnelValues } from './SshTunnelFields';
 
 interface EditMachineFormProps {
   /** The machine as the server has it. The form shows its type, and the trusted certificate of a Siemens control. */
@@ -82,6 +83,14 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
           />
         )}
       </FieldGroup>
+      {machineType === 'heidenhain' && (
+        <SshTunnelFields
+          idPrefix="edit"
+          values={form}
+          onChange={(field: keyof SshTunnelValues, value) => setForm(prev => ({ ...prev, [field]: value }))}
+          saved={savedSshSettings(form, setField, machine)}
+        />
+      )}
       {machineType === 'siemens' && (
         <FieldGroup legend="OPC UA login">
           <TextField
@@ -125,6 +134,28 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
       )}
     </>
   );
+}
+
+/** The saved SSH secrets and host key of a HEIDENHAIN machine (never the secrets), with the Remove and Forget switches of the form */
+function savedSshSettings(form: EditFormState, setField: FieldSetter, machine: Machine): SavedSshSettings {
+  const saved = machine.type === 'heidenhain' ? machine : undefined;
+  const flags = {
+    removePassword: 'removeSshPassword',
+    removePrivateKey: 'removeSshPrivateKey',
+    removePassphrase: 'removeSshPassphrase',
+    forgetHostKey: 'forgetSshHostKey',
+  } as const;
+  return {
+    hasPassword: saved?.hasSshPassword ?? false,
+    hasPrivateKey: saved?.hasSshPrivateKey ?? false,
+    hasPassphrase: saved?.hasSshPassphrase ?? false,
+    hostKey: saved?.sshHostKey ?? '',
+    removePassword: form.removeSshPassword,
+    removePrivateKey: form.removeSshPrivateKey,
+    removePassphrase: form.removeSshPassphrase,
+    forgetHostKey: form.forgetSshHostKey,
+    toggle: what => setField(flags[what], !form[flags[what]]),
+  };
 }
 
 function FieldGroup({ legend, children }: { legend: string; children: ReactNode }) {

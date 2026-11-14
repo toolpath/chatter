@@ -14,7 +14,7 @@ import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import {
   applyBrotherUpdate, applyFanucUpdate, applyHaasUpdate, applyHeidenhainUpdate, applyMTConnectUpdate, applySiemensUpdate,
-  newHeidenhainMachine, newSiemensMachine, toHeidenhainUpdate, toSiemensUpdate,
+  newHeidenhainMachine, newSiemensMachine, normalizePrivateKey, toHeidenhainUpdate, toSiemensUpdate,
 } from './machineSettings.js';
 
 const HOST = '192.168.1.50';
@@ -85,7 +85,37 @@ describe('HEIDENHAIN settings', () => {
   it('fills in the LSV2 port and the FTP defaults of a new machine', () => {
     expect(newHeidenhainMachine({ id: 'h1', name: 'T', host: HOST })).toEqual({
       id: 'h1', name: 'T', host: HOST, lsv2Port: 19000, ftpPort: 21, ftpUser: 'anonymous', ftpPassword: '',
+      sshTunnel: false, sshPort: 22, sshUser: 'user', sshPassword: '', sshPrivateKey: '', sshPassphrase: '', sshHostKey: '',
     });
+  });
+
+  it('never takes a host key from an add request: the connector learns it from the control', () => {
+    expect(newHeidenhainMachine({ name: 'T', host: HOST, sshHostKey: 'SHA256:fake' }).sshHostKey).toBe('');
+  });
+
+  it('cleans up a pasted private key', () => {
+    expect(normalizePrivateKey('  -----BEGIN KEY-----\r\nabc\r\n-----END KEY-----')).toBe('-----BEGIN KEY-----\nabc\n-----END KEY-----\n');
+    expect(normalizePrivateKey('')).toBe('');
+  });
+
+  it('lets a request only forget the host key, and gives an empty SSH user the TNC default', () => {
+    expect(toHeidenhainUpdate({ sshHostKey: 'SHA256:fake' as '' }).sshHostKey).toBeUndefined();
+    expect(toHeidenhainUpdate({ sshHostKey: '' }).sshHostKey).toBe('');
+    expect(toHeidenhainUpdate({ sshUser: ' ' }).sshUser).toBe('user');
+  });
+
+  it('connects again with new SSH settings, and keeps the secrets out of the status', () => {
+    const connector = new HeidenhainConnector({ name: 'T', host: HOST });
+    connector.connected = true;
+    applyHeidenhainUpdate(connector, { sshTunnel: true, sshPrivateKey: 'SECRET KEY', sshPassword: 'SECRET PW', sshPassphrase: 'SECRET PP' });
+    expect(connector.connected).toBe(false);
+    const status = connector.getStatus();
+    expect(status).toMatchObject({ sshTunnel: true, hasSshPrivateKey: true, hasSshPassword: true, hasSshPassphrase: true });
+    expect(JSON.stringify(status)).not.toContain('SECRET');
+
+    applyHeidenhainUpdate(connector, { sshPassword: '' });
+    expect(connector.getStatus().hasSshPassword).toBe(false);
+    expect(connector.getStatus().hasSshPrivateKey).toBe(true);
   });
 
   it('takes only the HEIDENHAIN fields of an update', () => {

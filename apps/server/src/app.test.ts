@@ -353,6 +353,27 @@ describe('API Routes', () => {
       expect(res.status).toBe(409);
     });
 
+    it('saves the SSH tunnel secrets of a HEIDENHAIN machine, and never sends them back', async () => {
+      const res = await call('POST', '/api/machines', {
+        type: 'heidenhain', name: 'TNC', host: '192.168.1.81', sshTunnel: true, sshUser: 'user',
+        sshPassword: 'pw-secret', sshPrivateKey: '-----BEGIN OPENSSH PRIVATE KEY-----\nkey-secret\n-----END OPENSSH PRIVATE KEY-----',
+        sshPassphrase: 'pp-secret',
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toMatchObject({
+        sshTunnel: true, sshPort: 22, sshUser: 'user', hasSshPassword: true, hasSshPrivateKey: true, hasSshPassphrase: true, sshHostKey: '',
+      });
+      expect(JSON.stringify(res.body)).not.toMatch(/secret/);
+    });
+
+    it('returns 400 for a host key other than "" (only forgetting is allowed)', async () => {
+      const added = await call('POST', '/api/machines', { type: 'heidenhain', name: 'TNC', host: '192.168.1.82' });
+      const res = await call('PUT', `/api/machine/${added.body.id}`, { sshHostKey: 'SHA256:fake' });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('sshHostKey');
+    });
+
     it('returns 400 for an LSV2 port out of range', async () => {
       const res = await call('POST', '/api/machines', { type: 'heidenhain', name: 'M', host: '192.168.1.80', lsv2Port: 70000 });
       expect(res.status).toBe(400);

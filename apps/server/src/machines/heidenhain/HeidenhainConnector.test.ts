@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isMachineRunning } from '@local-chatter/shared';
-import { HeidenhainConnector } from './HeidenhainConnector.js';
+import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import type { Lsv2ConnectionOptions, Lsv2Session } from './lsv2Client.js';
 import {
@@ -13,6 +13,7 @@ const unknownTelegram = (request: string) => new Lsv2Refused(request, 1, 22);
 class FakeSession implements Lsv2Session {
   version: ControlVersion = { control: 'TNC640', ncSoftware: '340595 10 SP2', plc: 'PLC' };
   isOpen = true;
+  hostKey: string | undefined = undefined;
   execMode = 'AUTOMATIC';
   programStatus = 'STARTED';
   stack: ProgramStack | Error = { line: 42, main: 'TNC:\\nc_prog\\PART.h', current: 'TNC:\\nc_prog\\TOOLCHANGE.h' };
@@ -225,6 +226,79 @@ describe('HeidenhainConnector', () => {
     openSession.mockResolvedValue(session);
     await connector.poll();
     expect(openSession).toHaveBeenLastCalledWith({ host: '192.168.1.80', port: 19001, timeoutMs: 5000 });
+  });
+});
+
+describe('HeidenhainConnector with the SSH tunnel', () => {
+  let session: FakeSession;
+  let openSession: ReturnType<typeof vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>>;
+
+  beforeEach(() => {
+    session = new FakeSession();
+    session.hostKey = 'SHA256:first';
+    openSession = vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>(async () => session);
+  });
+
+  const tunnelled = (extra = {}) => new HeidenhainConnector({
+    id: 'tnc1', name: 'TNC 640', host: '192.168.1.80', sshTunnel: true, sshPrivateKey: 'KEY', ...extra,
+  }, openSession);
+
+  it('connects through SSH as "user" on port 22, with the key, by default', async () => {
+    await tunnelled().poll();
+    expect(openSession).toHaveBeenCalledWith({
+      host: '192.168.1.80', port: 19000, timeoutMs: 5000,
+      ssh: { port: 22, username: 'user', privateKey: 'KEY', password: undefined, passphrase: undefined, hostKey: undefined },
+    });
+  });
+
+  it('connects straight over TCP when the tunnel is off', async () => {
+    await new HeidenhainConnector({ name: 'T', host: '192.168.1.80', sshPrivateKey: 'KEY' }, openSession).poll();
+    expect(openSession.mock.calls[0][0].ssh).toBeUndefined();
+  });
+
+  it('trusts the host key of the first connection, tells the poller, and asks for the same key after that', async () => {
+    const connector = tunnelled();
+    const learned = vi.fn();
+    connector.on(SSH_HOST_KEY_LEARNED, learned);
+
+    const status = await connector.poll();
+    expect(learned).toHaveBeenCalledWith('SHA256:first');
+    expect(status.sshHostKey).toBe('SHA256:first');
+
+    connector.disconnect();
+    session = new FakeSession();
+    session.hostKey = 'SHA256:first';
+    openSession.mockResolvedValue(session);
+    await connector.poll();
+    expect(openSession.mock.calls[1][0].ssh?.hostKey).toBe('SHA256:first');
+    expect(learned).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the saved host key, so the next connection learns the new one', async () => {
+    const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+    connector.updateSshSettings({ hostKey: '' });
+    await connector.poll();
+    expect(openSession.mock.calls[0][0].ssh?.hostKey).toBeUndefined();
+    expect(connector.getStatus().sshHostKey).toBe('SHA256:first');
+  });
+
+  it('shows the SSH error and stays disconnected when the tunnel fails', async () => {
+    openSession.mockRejectedValue(new Error('The control refused the SSH login of user "user" on 192.168.1.80:22. It accepts: publickey.'));
+    const status = await tunnelled().poll();
+    expect(status.connected).toBe(false);
+    expect(status.errors).toContain('Connection failed: The control refused the SSH login of user "user" on 192.168.1.80:22. It accepts: publickey.');
+  });
+
+  it('reconnects through the tunnel when it closed between polls', async () => {
+    const connector = tunnelled();
+    await connector.poll();
+    session.isOpen = false;
+    session.statusError = new Error('The SSH tunnel to the control closed');
+    expect((await connector.poll()).connected).toBe(false);
+    session = new FakeSession();
+    openSession.mockResolvedValue(session);
+    expect((await connector.poll()).connected).toBe(true);
+    expect(openSession).toHaveBeenCalledTimes(2);
   });
 });
 

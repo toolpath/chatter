@@ -11,6 +11,7 @@ import { fetchFocasStatus } from '../../api/focasLibrary';
 import { FocasLibrary } from '../settings/FocasLibrary';
 import { useServerReport } from '../settings/useServerReport';
 import { errorMessageOf } from '../../utils/errorMessage';
+import { EMPTY_SSH_TUNNEL, SshTunnelFields, type SshTunnelValues } from '../machine-detail/SshTunnelFields';
 
 const DEFAULT_MACHINE_TYPE: SupportedMachineType = 'brother';
 
@@ -45,6 +46,7 @@ export function AddMachinePanel({ onAdd, onClose }: AddMachinePanelProps) {
   const [host, setHost] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [ssh, setSsh] = useState<SshTunnelValues>(EMPTY_SSH_TUNNEL);
   const canReadFanuc = useCanReadFanuc();
 
   // The FANUC status can arrive after the user picked FANUC
@@ -64,7 +66,8 @@ export function AddMachinePanel({ onAdd, onClose }: AddMachinePanelProps) {
 
     setIsSubmitting(true);
     try {
-      await onAdd({ type: machineType, name: trimmedName, host: trimmedHost });
+      const useSsh = machineType === 'heidenhain' && ssh.sshTunnel;
+      await onAdd({ type: machineType, name: trimmedName, host: trimmedHost, ...(useSsh && ssh) });
       onClose();
     } catch (err) {
       setError(errorMessageOf(err, 'Could not add the machine'));
@@ -124,6 +127,16 @@ export function AddMachinePanel({ onAdd, onClose }: AddMachinePanelProps) {
         {machineType === 'fanuc' && (
           <section aria-label="FANUC library" className="border-t border-zinc-800 pt-4">
             <FocasLibrary />
+          </section>
+        )}
+        {machineType === 'heidenhain' && (
+          <section aria-label="SSH tunnel" className="border-t border-zinc-800 pt-4">
+            <SshTunnelFields
+              idPrefix="add"
+              values={ssh}
+              onChange={(field, value) => setSsh(prev => ({ ...prev, [field]: value }))}
+              disabled={isSubmitting}
+            />
           </section>
         )}
         {error && <Notice tone="error" title={error} />}

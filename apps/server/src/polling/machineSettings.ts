@@ -7,6 +7,7 @@ import { DmgMoriConnector } from '../machines/mtconnect/DmgMoriConnector.js';
 import type { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector } from '../machines/siemens/SiemensConnector.js';
 import type { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
+import { DEFAULT_SSH_PORT, DEFAULT_SSH_USER } from '@local-chatter/shared';
 import { DEFAULT_DATA_PORTS, DEFAULT_HAAS_QUERY_PORT } from './machinePorts.js';
 import type {
   BaseMachineConfig,
@@ -136,7 +137,21 @@ export function newHeidenhainMachine(config: HeidenhainMachineConfig): NewHeiden
     host: config.host,
     lsv2Port: config.lsv2Port || DEFAULT_DATA_PORTS.heidenhain,
     ...withFtpDefaults(config),
+    sshTunnel: config.sshTunnel ?? false,
+    sshPort: config.sshPort || DEFAULT_SSH_PORT,
+    sshUser: config.sshUser?.trim() || DEFAULT_SSH_USER,
+    sshPassword: config.sshPassword || '',
+    sshPrivateKey: normalizePrivateKey(config.sshPrivateKey),
+    sshPassphrase: config.sshPassphrase || '',
+    // Learned at the first SSH connection, never set from a request
+    sshHostKey: '',
   };
+}
+
+/** A pasted key often lost its last line break, or got Windows ones. ssh2 wants the plain text. */
+export function normalizePrivateKey(key: string | undefined): string {
+  const trimmed = (key ?? '').replace(/\r\n/g, '\n').trim();
+  return trimmed ? `${trimmed}\n` : '';
 }
 
 /**
@@ -163,6 +178,12 @@ export function fieldsOfAddRequest(request: AddMachineRequest): Omit<AddMachineR
     opcuaPassword: request.opcuaPassword,
     opcuaSecurity: request.opcuaSecurity,
     lsv2Port: request.lsv2Port,
+    sshTunnel: request.sshTunnel,
+    sshPort: request.sshPort,
+    sshUser: request.sshUser,
+    sshPassword: request.sshPassword,
+    sshPrivateKey: request.sshPrivateKey,
+    sshPassphrase: request.sshPassphrase,
   };
 }
 
@@ -303,8 +324,19 @@ export function applySiemensUpdate(connector: SiemensConnector, updates: Siemens
 
 export function applyHeidenhainUpdate(connector: HeidenhainConnector, updates: HeidenhainMachineUpdate): void {
   applyCommonUpdate(connector, updates);
+  const ssh = {
+    enabled: updates.sshTunnel,
+    port: updates.sshPort,
+    username: updates.sshUser,
+    password: updates.sshPassword,
+    privateKey: updates.sshPrivateKey,
+    passphrase: updates.sshPassphrase,
+    hostKey: updates.sshHostKey,
+  };
+  const sshChanged = Object.values(ssh).some(value => value !== undefined);
+  if (sshChanged) connector.updateSshSettings(ssh);
   if (updates.lsv2Port !== undefined) connector.updateLsv2Port(updates.lsv2Port);
-  else if (updates.host !== undefined) reconnect(connector);
+  else if (updates.host !== undefined || sshChanged) reconnect(connector);
 }
 
 /** Only the fields that a HEIDENHAIN machine has */
@@ -316,6 +348,15 @@ export function toHeidenhainUpdate(updates: UpdateMachineRequest): HeidenhainMac
     ftpPort: updates.ftpPort,
     ftpUser: updates.ftpUser,
     ftpPassword: updates.ftpPassword,
+    sshTunnel: updates.sshTunnel,
+    sshPort: updates.sshPort,
+    // An empty user means the TNC default
+    sshUser: updates.sshUser === undefined ? undefined : updates.sshUser.trim() || DEFAULT_SSH_USER,
+    sshPassword: updates.sshPassword,
+    sshPrivateKey: updates.sshPrivateKey === undefined ? undefined : normalizePrivateKey(updates.sshPrivateKey),
+    sshPassphrase: updates.sshPassphrase,
+    // A request may only forget the saved host key; the connector learns it from the control
+    sshHostKey: updates.sshHostKey === '' ? '' : undefined,
   };
 }
 

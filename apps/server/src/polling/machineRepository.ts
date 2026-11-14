@@ -81,6 +81,7 @@ interface ColumnMapping<Update> {
 const asIs = (value: unknown) => value as ColumnValue;
 const asJson = (value: unknown) => JSON.stringify(value);
 const emptyAsNull = (value: unknown) => (value || null) as ColumnValue;
+const asFlag = (value: unknown) => (value ? 1 : 0);
 
 function column<Update>(field: keyof Update & string, columnName: string = field, toColumn = asIs): ColumnMapping<Update> {
   return { field, column: columnName, toColumn };
@@ -126,6 +127,9 @@ const UPDATE_COLUMNS: { [Type in StoredMachineType]: ColumnMapping<MachineUpdate
   ],
   heidenhain: [
     column('name'), column('host'), column('lsv2Port', 'lsv2_port'), ...FTP_COLUMNS,
+    column('sshTunnel', 'ssh_tunnel', asFlag), column('sshPort', 'ssh_port'), column('sshUser', 'ssh_user'),
+    column('sshPassword', 'ssh_password'), column('sshPrivateKey', 'ssh_private_key'),
+    column('sshPassphrase', 'ssh_passphrase'), column('sshHostKey', 'ssh_host_key'),
   ],
 };
 
@@ -228,6 +232,13 @@ export class MachineRepository {
       host: row.host,
       lsv2Port: row.lsv2_port,
       ...ftpSettingsWithDefaults(row),
+      sshTunnel: row.ssh_tunnel === 1,
+      sshPort: row.ssh_port || 22,
+      sshUser: row.ssh_user || 'user',
+      sshPassword: row.ssh_password || undefined,
+      sshPrivateKey: row.ssh_private_key || undefined,
+      sshPassphrase: row.ssh_passphrase || undefined,
+      sshHostKey: row.ssh_host_key || undefined,
     }));
   }
 
@@ -269,8 +280,11 @@ export class MachineRepository {
 
   insertHeidenhain(machine: NewHeidenhainMachine): void {
     this.db.prepare(
-      'INSERT INTO heidenhain_machines (id, name, host, lsv2_port, ftp_port, ftp_user, ftp_password) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(machine.id, machine.name, machine.host, machine.lsv2Port, machine.ftpPort, machine.ftpUser, machine.ftpPassword);
+      'INSERT INTO heidenhain_machines (id, name, host, lsv2_port, ftp_port, ftp_user, ftp_password, ssh_tunnel, ssh_port, ssh_user, '
+      + 'ssh_password, ssh_private_key, ssh_passphrase, ssh_host_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(machine.id, machine.name, machine.host, machine.lsv2Port, machine.ftpPort, machine.ftpUser, machine.ftpPassword,
+      machine.sshTunnel ? 1 : 0, machine.sshPort, machine.sshUser, machine.sshPassword, machine.sshPrivateKey,
+      machine.sshPassphrase, machine.sshHostKey);
   }
 
   /**

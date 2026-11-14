@@ -109,6 +109,16 @@ export interface SiemensMachineConfig extends BaseMachineConfig {
 export interface HeidenhainMachineConfig extends BaseMachineConfig {
   /** The LSV2 port, 19000 on every control */
   lsv2Port?: number;
+  /** Reach LSV2 through an SSH tunnel */
+  sshTunnel?: boolean;
+  sshPort?: number;
+  sshUser?: string;
+  sshPassword?: string;
+  /** An OpenSSH or PEM private key, as text */
+  sshPrivateKey?: string;
+  sshPassphrase?: string;
+  /** The SHA256 fingerprint saved at the first SSH connection */
+  sshHostKey?: string;
 }
 
 // ============================================
@@ -194,6 +204,14 @@ export interface SiemensMachineStatus extends BaseMachineStatus {
 export interface HeidenhainMachineStatus extends BaseMachineStatus {
   type: 'heidenhain';
   lsv2Port: number;
+  sshTunnel: boolean;
+  sshPort: number;
+  sshUser: string;
+  /** Only whether each secret is saved. The secrets never leave the server. */
+  hasSshPassword: boolean;
+  hasSshPrivateKey: boolean;
+  hasSshPassphrase: boolean;
+  sshHostKey: string;
   data: HeidenhainMachineData;
 }
 
@@ -319,6 +337,13 @@ export interface HeidenhainMachineRow {
   name: string;
   host: string;
   lsv2_port: number;
+  ssh_tunnel: number;
+  ssh_port: number;
+  ssh_user: string;
+  ssh_password: string;
+  ssh_private_key: string;
+  ssh_passphrase: string;
+  ssh_host_key: string;
   ftp_port: number;
   ftp_user: string;
   ftp_password: string;

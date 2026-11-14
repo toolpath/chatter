@@ -99,7 +99,22 @@ describe('MachineRepository with HEIDENHAIN machines', () => {
 
     expect(repository.loadHeidenhainMachines()).toEqual([{
       id: 'h1', name: 'DVF 5000', host: '192.168.1.80', lsv2Port: 19000, ftpPort: 21, ftpUser: 'anonymous', ftpPassword: '',
+      sshTunnel: false, sshPort: 22, sshUser: 'user',
+      sshPassword: undefined, sshPrivateKey: undefined, sshPassphrase: undefined, sshHostKey: undefined,
     }]);
+  });
+
+  it('saves the SSH tunnel settings and the learned host key, and forgets the host key with an empty one', () => {
+    repository.insertHeidenhain(newHeidenhainMachine({
+      id: 'h1', name: 'H', host: '192.168.1.80', sshTunnel: true, sshUser: 'user', sshPrivateKey: 'KEY', sshPassphrase: 'pp',
+    }));
+    repository.update('heidenhain', 'h1', { sshHostKey: 'SHA256:abc', sshPassword: 'pw', sshPort: 2222 });
+    expect(repository.loadHeidenhainMachines()[0]).toMatchObject({
+      sshTunnel: true, sshPort: 2222, sshUser: 'user', sshPassword: 'pw', sshPrivateKey: 'KEY\n', sshPassphrase: 'pp', sshHostKey: 'SHA256:abc',
+    });
+
+    repository.update('heidenhain', 'h1', { sshHostKey: '', sshTunnel: false, sshPrivateKey: '' });
+    expect(repository.loadHeidenhainMachines()[0]).toMatchObject({ sshTunnel: false, sshHostKey: undefined, sshPrivateKey: undefined });
   });
 
   it('writes the LSV2 port of an update, and deletes a machine', () => {

@@ -53,4 +53,14 @@ export interface AddMachineRequest {
   opcuaSecurity?: OpcUaSecurity;
   // HEIDENHAIN-specific
   lsv2Port?: number;
+  /** Reach LSV2 through an SSH tunnel (controls that answer LSV2 only through SSH) */
+  sshTunnel?: boolean;
+  sshPort?: number;
+  sshUser?: string;
+  /** Write-only, like the FTP password: an empty one removes the saved one, a missing one keeps it */
+  sshPassword?: string;
+  /** An OpenSSH or PEM private key, as text. Write-only. */
+  sshPrivateKey?: string;
+  /** Write-only */
+  sshPassphrase?: string;
 }

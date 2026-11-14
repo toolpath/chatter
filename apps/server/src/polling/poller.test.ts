@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
+import { SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { Database } from 'better-sqlite3';
 import { HardwarePoller } from './poller.js';
 import { Focas } from '../machines/fanuc/focas.js';
@@ -628,6 +629,14 @@ describe('HardwarePoller', () => {
       });
       await poller.loadFromDatabase();
       expect(poller.getMachine('heidenhain_1')).toMatchObject({ type: 'heidenhain', name: 'DVF 5000', host: '192.168.1.80', lsv2Port: 19000 });
+    });
+  });
+
+  describe('HEIDENHAIN SSH host key', () => {
+    it('saves the host key that the connector learned at its first SSH connection', async () => {
+      const machine = await poller.addHeidenhainMachine({ name: 'TNC 640', host: '192.168.1.80', sshTunnel: true, sshPassword: 'user' });
+      poller.getConnector(machine.id)!.emit(SSH_HOST_KEY_LEARNED, 'SHA256:abc');
+      expect(mockDb.prepare).toHaveBeenCalledWith('UPDATE heidenhain_machines SET ssh_host_key = ? WHERE id = ?');
     });
   });
 

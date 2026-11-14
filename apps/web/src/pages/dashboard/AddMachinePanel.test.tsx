@@ -74,4 +74,35 @@ describe('AddMachinePanel', () => {
 
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  it('adds a HEIDENHAIN machine with the SSH tunnel and the pasted key', async () => {
+    vi.mocked(fetchFocasStatus).mockResolvedValue(CAN_READ_FANUC);
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    await act(async () => { render(<AddMachinePanel onAdd={onAdd} onClose={vi.fn()} />); });
+
+    fireEvent.change(screen.getByLabelText('Machine type'), { target: { value: 'heidenhain' } });
+    fireEvent.change(screen.getByLabelText('Machine name'), { target: { value: 'TNC 640' } });
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '192.168.0.29' } });
+    fireEvent.click(screen.getByLabelText('Reach LSV2 through an SSH tunnel'));
+    fireEvent.change(screen.getByLabelText('Private key'), { target: { value: '-----BEGIN OPENSSH PRIVATE KEY-----' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add machine' })); });
+
+    expect(onAdd).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'heidenhain', host: '192.168.0.29', sshTunnel: true, sshUser: 'user', sshPort: 22,
+      sshPrivateKey: '-----BEGIN OPENSSH PRIVATE KEY-----',
+    }));
+  });
+
+  it('sends no SSH settings while the tunnel is off', async () => {
+    vi.mocked(fetchFocasStatus).mockResolvedValue(CAN_READ_FANUC);
+    const onAdd = vi.fn().mockResolvedValue(undefined);
+    await act(async () => { render(<AddMachinePanel onAdd={onAdd} onClose={vi.fn()} />); });
+
+    fireEvent.change(screen.getByLabelText('Machine type'), { target: { value: 'heidenhain' } });
+    fireEvent.change(screen.getByLabelText('Machine name'), { target: { value: 'TNC 640' } });
+    fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '192.168.0.29' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Add machine' })); });
+
+    expect(onAdd).toHaveBeenCalledWith({ type: 'heidenhain', name: 'TNC 640', host: '192.168.0.29' });
+  });
 });

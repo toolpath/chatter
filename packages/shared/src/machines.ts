@@ -292,9 +292,23 @@ export interface HeidenhainMachineData extends MachineData {
   ncSoftware?: string;
 }
 
+/** The SSH user of a TNC */
+export const DEFAULT_SSH_USER = 'user';
+export const DEFAULT_SSH_PORT = 22;
+
 export interface HeidenhainMachine extends BaseMachine {
   type: 'heidenhain';
   lsv2Port: number;
+  /** True when Chatter reaches LSV2 through an SSH tunnel */
+  sshTunnel: boolean;
+  sshPort: number;
+  sshUser: string;
+  /** Only whether each SSH secret is saved. The server never sends the secrets. */
+  hasSshPassword: boolean;
+  hasSshPrivateKey: boolean;
+  hasSshPassphrase: boolean;
+  /** The SHA256 fingerprint of the control's SSH host key, saved at the first connection. Empty until then. */
+  sshHostKey: string;
   data: HeidenhainMachineData;
 }
 
@@ -305,6 +319,15 @@ export interface HeidenhainMachineUpdate {
   ftpPort?: number;
   ftpUser?: string;
   ftpPassword?: string;
+  sshTunnel?: boolean;
+  sshPort?: number;
+  sshUser?: string;
+  /** An empty secret removes the saved one. A missing one keeps it. */
+  sshPassword?: string;
+  sshPrivateKey?: string;
+  sshPassphrase?: string;
+  /** "" forgets the saved host key, so the next connection trusts the key the control shows */
+  sshHostKey?: string;
 }
 
 // ============================================
@@ -339,6 +362,18 @@ export interface MachineUpdate {
   opcuaSecurity?: OpcUaSecurity;
   // HEIDENHAIN-specific
   lsv2Port?: number;
+  /** Reach LSV2 through an SSH tunnel (controls that answer LSV2 only through SSH) */
+  sshTunnel?: boolean;
+  sshPort?: number;
+  sshUser?: string;
+  /** Write-only, like the FTP password: an empty one removes the saved one, a missing one keeps it */
+  sshPassword?: string;
+  /** An OpenSSH or PEM private key, as text. Write-only. */
+  sshPrivateKey?: string;
+  /** Write-only */
+  sshPassphrase?: string;
+  /** "" forgets the saved SSH host key. The server learns the key itself, so no other value is taken. */
+  sshHostKey?: '';
 }
 
 // Type guards

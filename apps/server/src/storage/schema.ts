@@ -79,6 +79,13 @@ const CREATE_TABLE_STATEMENTS = [
     name TEXT NOT NULL,
     host TEXT NOT NULL,
     lsv2_port INTEGER DEFAULT 19000,
+    ssh_tunnel INTEGER DEFAULT 0,
+    ssh_port INTEGER DEFAULT 22,
+    ssh_user TEXT DEFAULT 'user',
+    ssh_password TEXT DEFAULT '',
+    ssh_private_key TEXT DEFAULT '',
+    ssh_passphrase TEXT DEFAULT '',
+    ssh_host_key TEXT DEFAULT '',
     ftp_port INTEGER DEFAULT 21,
     ftp_user TEXT DEFAULT 'anonymous',
     ftp_password TEXT DEFAULT '',
@@ -134,6 +141,13 @@ const ADDED_COLUMNS: AddedColumn[] = [
   { table: 'upload_events', column: 'address', definition: 'TEXT' },
   // Each row is a send today. The audit log records a delete.
   { table: 'upload_events', column: 'action', definition: "TEXT DEFAULT 'sent'" },
+  { table: 'heidenhain_machines', column: 'ssh_tunnel', definition: 'INTEGER DEFAULT 0' },
+  { table: 'heidenhain_machines', column: 'ssh_port', definition: 'INTEGER DEFAULT 22' },
+  { table: 'heidenhain_machines', column: 'ssh_user', definition: "TEXT DEFAULT 'user'" },
+  { table: 'heidenhain_machines', column: 'ssh_password', definition: "TEXT DEFAULT ''" },
+  { table: 'heidenhain_machines', column: 'ssh_private_key', definition: "TEXT DEFAULT ''" },
+  { table: 'heidenhain_machines', column: 'ssh_passphrase', definition: "TEXT DEFAULT ''" },
+  { table: 'heidenhain_machines', column: 'ssh_host_key', definition: "TEXT DEFAULT ''" },
 ];
 
 /** The tables of the old machine history. VictoriaMetrics keeps the machine history now. */
