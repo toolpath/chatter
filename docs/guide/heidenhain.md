@@ -11,17 +11,63 @@ Chatter only reads. It never sends a program, deletes a file, changes a paramete
    and Chatter cannot read the run status. You can see the options on the control under **MOD > options** (or ask the machine maker).
 2. The control must allow remote access over LSV2 (TNCremo). On many controls this is a setting under **MOD**
    (for example "External access"), and in the firewall settings of the control port `19000` must be open.
-3. Newer controls can allow LSV2 only through an SSH tunnel, with a user and a key. Chatter cannot use an SSH tunnel yet.
-   If TNCremo on a PC needs SSH to reach the control, Chatter cannot reach it either.
+3. Newer controls allow LSV2 only through SSH. Then turn on the [SSH tunnel](#ssh-tunnel).
 
 To check the network from a computer on the same network: `nc -vz <IP address> 19000`.
 The read-only probe in `apps/server/scripts/heidenhain-probe.ts` shows what a control answers
-(`cd apps/server && npx tsx scripts/heidenhain-probe.ts <IP address>`).
+(`cd apps/server && npx tsx scripts/heidenhain-probe.ts <IP address>`; add `--ssh-key <file>` or `--ssh-password <password>`
+to go through the SSH tunnel).
 
 ## Add the machine
 
 Add the machine with the type **HEIDENHAIN TNC** and the IP address of the control.
 On the machine page, **Settings** has the **LSV2 port** (`19000`). The control has no password for these reads.
+
+## SSH tunnel
+
+Newer TNC software (for example a TNC 640 with recent NC software, and the TNC7) takes LSV2 only through SSH.
+You can tell: the control takes the connection on port 19000 but never answers, and the machine page says
+"The control did not answer LSV2 ... It may need LSV2 through SSH". HEIDENHAIN's TNCremo then also asks for an SSH key.
+
+With the tunnel on, Chatter logs in to the control over SSH (port 22) and sends LSV2 through an encrypted channel
+to port 19000 on the control itself. In **Settings** of the machine (or when you add it), turn on
+**Reach LSV2 through an SSH tunnel** and set:
+
+- **SSH username**: `user` on a TNC.
+- **SSH port**: `22`.
+- **Private key**: paste the private key (from `-----BEGIN` to `-----END`), or pick the key file. Add the **Key passphrase** if the key has one.
+- **SSH password**: only if the control still takes a password login (some older software takes `user` / `user`).
+  Many controls take only key logins; then the machine page says "The control accepts only key logins".
+
+The password, the key and the passphrase are saved on the Chatter server, as plain text in its database like the
+FTP passwords, and never sent back to the browser: the settings show only whether each one is saved.
+**The key gives a shell on the control as `user`.** Make a key for Chatter only, and keep the Chatter server safe.
+
+### Make a key and add it to the control
+
+On any computer with OpenSSH (macOS, Linux, Windows 10 and later):
+
+```bash
+ssh-keygen -t ed25519 -C chatter -f chatter_tnc
+```
+
+This makes `chatter_tnc` (the private key, for Chatter) and `chatter_tnc.pub` (the public key, for the control).
+Leave the passphrase empty, or type it in Chatter as the **Key passphrase**.
+
+Add the public key to the control for the user `user`. On a TNC 640 this is done on the control, in the settings
+for secure remote connections (the same place where TNCremo's key is allowed), usually with the key file on a USB stick.
+The exact menu depends on the NC software, and may need the code number of the machine maker: see the user manual of
+your control ("SSH", "secure connection" or "remote access"). To check the key from a PC on the same network:
+`ssh -i chatter_tnc user@<IP address>` should log in.
+
+### Host key
+
+The control proves who it is with its SSH host key. At the first connection, Chatter saves the key's fingerprint
+(`SHA256:...`) and shows it in the settings. After that, Chatter refuses a control that shows another key, and the
+machine page says "The SSH host key of the control changed". That happens after the control's software was
+reinstalled or the control was replaced, but it can also mean that another device answers on its address.
+When you know why it changed, an admin clicks **Forget host key** in the settings and saves: the next connection
+saves the new key.
 
 ## What Chatter reads
 
@@ -59,6 +105,13 @@ When a machine does not connect, the machine page shows the reason:
 | `refused the DNC login` | The DNC option (#18) is missing, or remote access is not allowed on the control |
 | `No answer from ... within ... ms` or `ECONNREFUSED` | The IP address or port is wrong, port 19000 is closed in the control firewall, or the control wants SSH |
 | `the control answered error 80` | Too many LSV2 connections are open (for example TNCremo on several PCs) |
+| `did not answer LSV2 ... may need LSV2 through SSH` | The control takes LSV2 only through SSH: turn on the [SSH tunnel](#ssh-tunnel). Or another client holds the LSV2 session |
+| `Cannot reach SSH on ...` | Port 22 is closed, or the IP address is wrong |
+| `refused the SSH login ... accepts only key logins` | Add a private key; the control takes no password |
+| `did not accept the private key` | The public key is not on the control for this user |
+| `The private key cannot be read` | The key text is cut, or the passphrase is wrong |
+| `The SSH host key of the control changed` | See [Host key](#host-key) |
+| `refused to forward the SSH tunnel` | The control does not allow forwarding to its LSV2 port for this user |
 
 The LSV2 facts come from the open pyLSV2 project and from field notes on iTNC 530 and TNC 640 controls.
 Chatter has been tried against fake controls only so far; check each value on your control.

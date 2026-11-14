@@ -69,7 +69,14 @@ See [Siemens machines](../guide/siemens.md).
 
 ### HEIDENHAIN
 
-A HEIDENHAIN machine takes only `lsv2Port` besides the FTP login. It has no macros: LSV2 does not give them.
+A HEIDENHAIN machine takes `lsv2Port` besides the FTP login. It has no macros: LSV2 does not give them.
+
+For the SSH tunnel it also takes `sshTunnel` (true or false, default false), `sshUser` (default `user`), `sshPort` (default `22`),
+`sshPassword`, `sshPrivateKey` (the key as text) and `sshPassphrase`.
+- The three secrets work like the FTP password: the server never sends them back (replies give only `hasSshPassword`,
+  `hasSshPrivateKey` and `hasSshPassphrase`), an update without one keeps it, and `""` removes it.
+- Replies give `sshHostKey`: the fingerprint of the control's SSH host key that Chatter saved at the first connection.
+  An update with `"sshHostKey": ""` forgets it; the server takes no other value.
 See [HEIDENHAIN machines](../guide/heidenhain.md).
 
 ## Find machines (Admin)

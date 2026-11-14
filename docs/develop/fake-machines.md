@@ -128,7 +128,7 @@ Every machine runs the same cycle, copied from the old chatter-pyMachine emulato
 
 - `simulator.ts` — the brand-neutral machine model
 - `programs.ts` — the part programs that the machines run
-- `brother.ts`, `haas.ts`, `mtconnect.ts`, `heidenhain.ts` — one server; `fakeSsh.ts` — the SSH server of the HEIDENHAIN fakes for `--ssh` for each control language; `tcp.ts` — shared TCP helpers
+- `brother.ts`, `haas.ts`, `mtconnect.ts`, `heidenhain.ts` — one server for each control language; `fakeSsh.ts` — the SSH server of the HEIDENHAIN fakes for `--ssh`; `tcp.ts` — shared TCP helpers
 - `ftp.ts` — the small FTP server; `sampleFiles.ts` — the sample programs
 - `profiles.ts` — the 6 machines
 - `options.ts` — the command-line options; `network.ts` — the addresses for `--lan`
