@@ -12,6 +12,7 @@ Chatter only reads. It never sends a program, deletes a file, changes a paramete
 2. The control must allow remote access over LSV2 (TNCremo). On many controls this is a setting under **MOD**
    (for example "External access"), and in the firewall settings of the control port `19000` must be open.
 3. Newer controls allow LSV2 only through SSH. Then turn on the [SSH tunnel](#ssh-tunnel).
+4. A TNC7 can ask the operator to allow each new connection. See [Allow the connection](#allow-the-connection).
 
 To check the network from a computer on the same network: `nc -vz <IP address> 19000`.
 The read-only probe in `apps/server/scripts/heidenhain-probe.ts` shows what a control answers
@@ -60,6 +61,18 @@ The exact menu depends on the NC software, and may need the code number of the m
 your control ("SSH", "secure connection" or "remote access"). To check the key from a PC on the same network:
 `ssh -i chatter_tnc user@<IP address>` should log in.
 
+### Allow the connection
+
+A TNC7 can hold each new LSV2 connection until someone allows it. Then a window on the control screen
+shows **Allow once** and **Allow always**. Until someone clicks, the control does not answer, and the machine page says
+"The control did not answer LSV2 ... The control may wait for someone to allow the connection".
+
+Click **Allow always**. **Allow once** lets in only one connection, and Chatter connects again after each
+restart and each network fault. When nobody is at the control, the next connection waits again.
+
+To get the window, add the machine in Chatter (or run the probe with `--timeout 90000`), then go to the control.
+When the window shows, click **Allow always**. Chatter connects at its next try.
+
 ### Host key
 
 The control proves who it is with its SSH host key. At the first connection, Chatter saves the key's fingerprint
@@ -105,7 +118,7 @@ When a machine does not connect, the machine page shows the reason:
 | `refused the DNC login` | The DNC option (#18) is missing, or remote access is not allowed on the control |
 | `No answer from ... within ... ms` or `ECONNREFUSED` | The IP address or port is wrong, port 19000 is closed in the control firewall, or the control wants SSH |
 | `the control answered error 80` | Too many LSV2 connections are open (for example TNCremo on several PCs) |
-| `did not answer LSV2 ... may need LSV2 through SSH` | The control takes LSV2 only through SSH: turn on the [SSH tunnel](#ssh-tunnel). Or another client holds the LSV2 session |
+| `did not answer LSV2 ... may wait for someone to allow the connection` | Look at the control screen. Click **Allow always** (see [Allow the connection](#allow-the-connection)). If no window shows: the control takes LSV2 only through SSH, so turn on the [SSH tunnel](#ssh-tunnel). Or another client holds the LSV2 session |
 | `Cannot reach SSH on ...` | Port 22 is closed, or the IP address is wrong |
 | `refused the SSH login ... accepts only key logins` | Add a private key; the control takes no password |
 | `did not accept the private key` | The public key is not on the control for this user |
@@ -113,5 +126,18 @@ When a machine does not connect, the machine page shows the reason:
 | `The SSH host key of the control changed` | See [Host key](#host-key) |
 | `refused to forward the SSH tunnel` | The control does not allow forwarding to its LSV2 port for this user |
 
-The LSV2 facts come from the open pyLSV2 project and from field notes on iTNC 530 and TNC 640 controls.
-Chatter has been tried against fake controls only so far; check each value on your control.
+## Field notes: TNC7
+
+One TNC7 (NC software 817620 18 SP4, on a Hermle machine) gave these results:
+
+- LSV2 worked only through the SSH tunnel. Port 19000 took the connection on the network, but did not answer.
+- SSH took only key logins at first. After the operator turned on password logins on the control,
+  `user` / `user` worked. A public key that the operator imported did not work. We do not know why yet.
+- Each new connection showed the window with **Allow once** and **Allow always**.
+- Without the DNC option (#18), the control refused the DNC login. Then LSV2 gives only the execution mode
+  (for example MANUAL or AUTOMATIC) and the axis positions. The program status, the program name, the overrides
+  and the tool need the DNC option.
+- The OPC UA NC Server did not start. The control log said that it needs a software option (SIK option).
+
+The LSV2 facts come from the open pyLSV2 project and from field notes on iTNC 530, TNC 640 and TNC7 controls.
+Check each value on your control.
