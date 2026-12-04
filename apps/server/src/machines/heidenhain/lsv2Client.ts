@@ -309,9 +309,14 @@ async function openSessionOn(connection: Lsv2Connection, options: Lsv2Connection
   }
 }
 
+/** A TNC7 holds each new LSV2 connection until someone clicks "Allow once" or "Allow always" on its screen */
+const APPROVAL_HINT = 'The control may wait for someone to allow the connection: '
+  + 'click "Allow always" in the window on the control screen.';
+
 /**
  * The first login. A control that takes TCP on port 19000 but never answers (or closes the connection)
- * wants LSV2 through SSH, or another client holds its LSV2 session: say so, rather than a bare timeout.
+ * waits for the operator to allow the connection, wants LSV2 through SSH, or another client holds its
+ * LSV2 session: say so, rather than a bare timeout.
  */
 async function loginInspect(connection: Lsv2Connection, options: Lsv2ConnectionOptions): Promise<void> {
   try {
@@ -320,8 +325,9 @@ async function loginInspect(connection: Lsv2Connection, options: Lsv2ConnectionO
     if (error instanceof Lsv2Refused) throw error;
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(options.ssh
-      ? `The control did not answer LSV2 through the SSH tunnel (${reason}). Check the LSV2 port, or whether another client holds the session.`
-      : `The control did not answer LSV2 (${reason}). It may need LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.`);
+      ? `The control did not answer LSV2 through the SSH tunnel (${reason}). ${APPROVAL_HINT} Or another client holds the session.`
+      : `The control did not answer LSV2 (${reason}). ${APPROVAL_HINT} `
+        + 'Or it needs LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.');
   }
 }
 

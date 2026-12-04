@@ -129,20 +129,24 @@ describe('LSV2 through an SSH tunnel', () => {
   it('says that LSV2 did not answer through the tunnel, and ends the SSH connection', async () => {
     const sshPort = await startServer({ answer: tnc640({ 'A_LG INSPECT': () => null }) });
     await expect(openLsv2Session({ host: '127.0.0.1', port: 19000, timeoutMs: 300, ssh: keyLogin(sshPort) }))
-      .rejects.toThrow('The control did not answer LSV2 through the SSH tunnel');
+      .rejects.toThrow('The control did not answer LSV2 through the SSH tunnel (A_LG: no answer within 300 ms). '
+        + 'The control may wait for someone to allow the connection: click "Allow always" in the window on the control screen. '
+        + 'Or another client holds the session.');
     await new Promise(resolve => setTimeout(resolve, 100));
     expect(server!.connections.size).toBe(0);
   });
 });
 
 describe('a control that takes TCP on 19000 but never answers LSV2', () => {
-  it('suggests the SSH tunnel', async () => {
+  it('suggests the approval window on the control screen, and the SSH tunnel', async () => {
     const silent = net.createServer(socket => serveLsv2(socket, () => null));
     await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve));
     const port = (silent.address() as net.AddressInfo).port;
     try {
       await expect(openLsv2Session({ host: '127.0.0.1', port, timeoutMs: 200 }))
-        .rejects.toThrow('The control did not answer LSV2 (A_LG: no answer within 200 ms). It may need LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.');
+        .rejects.toThrow('The control did not answer LSV2 (A_LG: no answer within 200 ms). '
+          + 'The control may wait for someone to allow the connection: click "Allow always" in the window on the control screen. '
+          + 'Or it needs LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.');
     } finally {
       await new Promise(resolve => silent.close(resolve));
     }

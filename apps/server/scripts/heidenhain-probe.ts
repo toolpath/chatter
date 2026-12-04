@@ -633,9 +633,12 @@ async function main(): Promise<void> {
     console.error(refused
       ? 'The control refused the INSPECT login.'
       : options.ssh
-        ? 'The control did not answer LSV2 through the SSH tunnel: check the LSV2 port, or whether another client holds the session.'
-        : 'The control did not answer LSV2 — it may require LSV2 through SSH (try --ssh-key or --ssh-password), '
-          + 'or another client holds the session.');
+        ? 'The control did not answer LSV2 through the SSH tunnel. The control may wait for someone to allow the connection: '
+          + 'click "Allow always" in the window on the control screen (a longer --timeout gives more time). '
+          + 'Or another client holds the session.'
+        : 'The control did not answer LSV2. The control may wait for someone to allow the connection: '
+          + 'click "Allow always" in the window on the control screen (a longer --timeout gives more time). '
+          + 'Or it needs LSV2 through SSH (try --ssh-key or --ssh-password), or another client holds the session.');
     con.close();
     save(options);
     process.exit(1);
