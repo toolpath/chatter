@@ -139,5 +139,20 @@ One TNC7 (NC software 817620 18 SP4, on a Hermle machine) gave these results:
   and the tool need the DNC option.
 - The OPC UA NC Server did not start. The control log said that it needs a software option (SIK option).
 
+Without the DNC option, the logins INSPECT, FILE, MONITOR, PLCDEBUG and DIAGNOSTICS still worked.
+These logins give the version of the control, the execution mode, the axis list and the axis positions.
+They do not give the program status, the program, the overrides or the tool.
+
+The control writes its own log files. The SSH user `user` can read them. On this TNC7:
+
+- The logbook (`/var/log/oem/logbook.log`) has one line for each event. It shows the selected program,
+  the start, the NC stop and the end of each program run, with the block number. The end line also gives the reason
+  (`regular`, `cancel` or `ncError`).
+- The logbook also shows the operating mode, each tool change (number, name, length and radius),
+  and each error message from the control and from the machine maker, with its number and text.
+- At 2 MB, the logbook starts a new file. It keeps the 8 older files.
+
+Chatter does not read these files yet. Chatter does not change them.
+
 The LSV2 facts come from the open pyLSV2 project and from field notes on iTNC 530, TNC 640 and TNC7 controls.
 Check each value on your control.
