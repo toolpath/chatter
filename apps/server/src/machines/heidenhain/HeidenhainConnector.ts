@@ -65,6 +65,8 @@ export class HeidenhainConnector extends BaseMachineConnector {
   private readonly unsupported = new Set<OptionalValue>();
   private previousStatus: string | undefined;
   private partsFinished = 0;
+  /** Counts the disconnects, so a connect that ends after a disconnect does not keep its session, as for Siemens */
+  private disconnects = 0;
 
   constructor(config: HeidenhainMachineConfig, private readonly openSession: OpenLsv2Session = openLsv2Session) {
     super({
@@ -92,8 +94,16 @@ export class HeidenhainConnector extends BaseMachineConnector {
 
   async connect(): Promise<void> {
     this.disconnect();
+    const disconnects = this.disconnects;
     try {
-      this.session = await this.openSession({ host: this.host, port: this.lsv2Port, timeoutMs: this.timeout, ssh: this.sshOptions() });
+      const session = await this.openSession({ host: this.host, port: this.lsv2Port, timeoutMs: this.timeout, ssh: this.sshOptions() });
+      if (disconnects !== this.disconnects) {
+        // The machine was disconnected while the session opened, for example at a poll timeout or a new IP address.
+        // It must not keep the session, nor learn its host key.
+        session.close();
+        throw new Error('Disconnected while connecting');
+      }
+      this.session = session;
       this.connected = true;
       this.clearErrors();
       this.learnHostKey(this.session.hostKey);
@@ -130,6 +140,7 @@ export class HeidenhainConnector extends BaseMachineConnector {
   }
 
   disconnect(): void {
+    this.disconnects++;
     this.session?.close();
     this.session = null;
     this.connected = false;

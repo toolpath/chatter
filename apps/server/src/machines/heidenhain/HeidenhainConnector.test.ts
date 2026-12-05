@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { isMachineRunning } from '@local-chatter/shared';
+import { applyHeidenhainUpdate } from '../../polling/machineSettings.js';
 import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import type { Lsv2ConnectionOptions, Lsv2Session } from './lsv2Client.js';
@@ -280,6 +281,26 @@ describe('HeidenhainConnector with the SSH tunnel', () => {
     await connector.poll();
     expect(openSession.mock.calls[0][0].ssh?.hostKey).toBeUndefined();
     expect(connector.getStatus().sshHostKey).toBe('SHA256:first');
+  });
+
+  describe('a connect that ends after a disconnect', () => {
+    it('closes the late session and does not learn its host key, for example from the device at the old IP address', async () => {
+      const connector = tunnelled();
+      const learned = vi.fn();
+      connector.on(SSH_HOST_KEY_LEARNED, learned);
+      let openNow: (late: Lsv2Session) => void = () => {};
+      openSession.mockImplementationOnce(() => new Promise(resolve => { openNow = resolve; }));
+      const connecting = connector.connect();
+      // The user changes the IP address while the SSH connection to the old address opens
+      applyHeidenhainUpdate(connector, { host: '192.168.1.99' });
+      openNow(session);
+
+      await expect(connecting).rejects.toThrow('Disconnected while connecting');
+      expect(session.closed).toBe(true);
+      expect(learned).not.toHaveBeenCalled();
+      expect(connector.getStatus()).toMatchObject({ connected: false, sshHostKey: '' });
+      expect(connector.checkConnection()).toBe(false);
+    });
   });
 
   it('shows the SSH error and stays disconnected when the tunnel fails', async () => {
