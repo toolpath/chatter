@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { openLsv2Session, type Lsv2Session } from './lsv2Client.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Lsv2Connection, openLsv2Session, type Lsv2Session } from './lsv2Client.js';
+import { PLC_READS } from './plcReads.js';
 import { Lsv2Refused, u16 } from './lsv2Protocol.js';
 import { encodeAnswer, onlyReads, refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
 
@@ -27,6 +28,18 @@ describe('openLsv2Session', () => {
     expect(control.commands()).toEqual(['A_LG INSPECT\0', 'R_VR', 'R_PR', `C_CC ${u16(7).toString('latin1')}`, 'A_LG DNC\0']);
     expect(opened.version).toEqual({ control: 'TNC640', ncSoftware: '340595 10 SP2', plc: 'PLC' });
     expect(opened.family).toBe('TNC 640');
+  });
+
+  it('reads only PLC_READS: a new connection and the connection of a session have this table', async () => {
+    expect(new Lsv2Connection({ host: '127.0.0.1', port: 1, timeoutMs: 1000 }).plcReads).toBe(PLC_READS);
+    const connect = vi.spyOn(Lsv2Connection.prototype, 'connect');
+    try {
+      await open(tnc640());
+      expect(connect.mock.contexts).toHaveLength(1);
+      expect((connect.mock.contexts[0] as Lsv2Connection).plcReads).toBe(PLC_READS);
+    } finally {
+      connect.mockRestore();
+    }
   });
 
   it('reads the run values, with answers that arrive in pieces', async () => {

@@ -14,7 +14,10 @@ describe('PLC_SURVEY_READS', () => {
   });
 
   it('holds each candidate of PLC_READS, so the recorder sees the bytes that the connector reads', () => {
-    for (const read of PLC_READS) expect(plcReadFor(read.address, read.length, PLC_SURVEY_READS), read.name).toBeDefined();
+    const surveyRange = { word: 'words', marker: 'markers' } as Record<string, string>;
+    for (const read of PLC_READS) {
+      expect(plcReadFor(read.address, read.length, PLC_SURVEY_READS)?.name, read.name).toBe(surveyRange[read.region] ?? read.name);
+    }
   });
 
   it('cannot be changed', () => {
