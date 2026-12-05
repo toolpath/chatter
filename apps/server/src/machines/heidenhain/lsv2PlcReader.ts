@@ -31,7 +31,8 @@ export interface PlcMemoryRead {
  * Not used by the connector yet.
  */
 export class Lsv2PlcReader {
-  private plcDebug = false;
+  /** The stream on which the PLCDEBUG login holds. A dropped or closed connection ends the login. */
+  private plcDebugStream: number | null = null;
 
   constructor(
     private readonly connection: Lsv2Connection,
@@ -45,13 +46,14 @@ export class Lsv2PlcReader {
   }
 
   get isPlcDebug(): boolean {
-    return this.plcDebug;
+    return this.plcDebugStream !== null && this.plcDebugStream === this.connection.streamId;
   }
 
   /** The second login on the same connection. A refusal throws Lsv2Refused, and reads stay refused. */
   async loginPlcDebug(): Promise<void> {
+    const stream = this.connection.streamId;
     await this.connection.request('A_LG', cString(LOGIN.PLCDEBUG), 'T_OK');
-    this.plcDebug = true;
+    this.plcDebugStream = stream;
   }
 
   async readPlcMemory(address: number, length: number): Promise<PlcMemoryRead> {
@@ -62,12 +64,12 @@ export class Lsv2PlcReader {
   }
 
   close(): void {
-    this.plcDebug = false;
+    this.plcDebugStream = null;
     this.connection.close();
   }
 
   private checkRead(address: number, length: number): void {
-    if (!this.plcDebug) throw new Error('Log in as PLCDEBUG before a PLC memory read');
+    if (!this.isPlcDebug) throw new Error('Log in as PLCDEBUG before a PLC memory read');
     if (!Number.isInteger(length) || length < 1 || length > MAX_PLC_READ) {
       throw new Error(`A PLC memory read is from 1 to ${MAX_PLC_READ} bytes, not ${length}`);
     }

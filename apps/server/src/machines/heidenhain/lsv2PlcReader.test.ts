@@ -83,6 +83,14 @@ describe('openPlcReader', () => {
     await expect(opened.readPlcMemory(running.address, 1)).rejects.toBeInstanceOf(Lsv2Refused);
   });
 
+  it('rejects a read after the control dropped the connection, and forgets the PLCDEBUG login', async () => {
+    const opened = await openAsPlcDebug();
+    control.dropClients();
+    await expect(opened.readPlcMemory(running.address, 1)).rejects.toThrow();
+    expect(opened.isOpen).toBe(false);
+    expect(opened.isPlcDebug).toBe(false);
+  });
+
   describe('guards, checked before a byte goes out', () => {
     it('refuses a read before the PLCDEBUG login', async () => {
       const opened = await open();

@@ -160,8 +160,13 @@ export class TestControl {
     return (this.server!.address() as net.AddressInfo).port;
   }
 
-  async stop(): Promise<void> {
+  /** Close each connection from the control side, like a control that restarts. The server still listens. */
+  dropClients(): void {
     this.sockets.forEach(socket => socket.destroy());
+  }
+
+  async stop(): Promise<void> {
+    this.dropClients();
     await new Promise(resolve => this.server?.close(resolve));
   }
 

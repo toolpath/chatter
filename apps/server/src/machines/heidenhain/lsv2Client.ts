@@ -67,6 +67,8 @@ export class Lsv2Connection {
   private queue: Promise<unknown> = Promise.resolve();
   /** The biggest telegram the control takes from us */
   private bufferSize = DEFAULT_BUFFER_SIZE;
+  /** Counts the streams that connect() opened */
+  private streams = 0;
 
   constructor(
     private readonly options: Lsv2ConnectionOptions,
@@ -77,10 +79,16 @@ export class Lsv2Connection {
     return this.socket !== null;
   }
 
+  /** A new number for each stream that connect() opens, and null while no stream is open. A login holds for one stream only. */
+  get streamId(): number | null {
+    return this.socket ? this.streams : null;
+  }
+
   async connect(): Promise<void> {
     this.close();
     const opened = await this.openStream(this.options);
     const socket = opened.stream;
+    this.streams += 1;
     this.socket = socket;
     this.closeStream = opened.close;
     this.hostKey = opened.hostKey;
