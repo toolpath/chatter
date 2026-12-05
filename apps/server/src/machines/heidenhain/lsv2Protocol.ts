@@ -9,7 +9,7 @@
  * and from field notes on iTNC 530 and TNC 640 controls. No code was copied.
  */
 
-import { PLC_REGIONS, plcReadFor, type PlcRegion } from './plcReads.js';
+import { PLC_READS, PLC_REGIONS, plcReadFor, plcReadTableName, type PlcReadTable, type PlcRegion } from './plcReads.js';
 
 /** The telegram size every control accepts before a bigger one is agreed */
 export const DEFAULT_BUFFER_SIZE = 256;
@@ -23,7 +23,7 @@ const MAX_PAYLOAD_LENGTH = 64 * 1024;
  * The commands Chatter may send. All of them only read, apart from the session commands
  * (log in, log out, and the telegram size). Anything else is refused before it reaches the socket,
  * so Chatter can never send a file, delete one, write a parameter or PLC memory, or press a key.
- * R_MB reads PLC memory, and only the ranges of PLC_READS (plcReads.ts).
+ * R_MB reads PLC memory, and only the ranges of the PLC read table of the connection (PLC_READS in plcReads.ts).
  */
 export const READ_ONLY_COMMANDS = ['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB'] as const;
 export type Lsv2Command = typeof READ_ONLY_COMMANDS[number];
@@ -109,8 +109,11 @@ const ALLOWED_SYSTEM_COMMANDS = new Set<number>(SET_BUFFER_COMMANDS.map(option =
 /** A login is the name and a null byte: no other name, and no password */
 const ALLOWED_LOGINS = new Set<string>(Object.values(LOGIN).map(name => `${name}\0`));
 
-/** Throws for any command that could change the control, and for a login or a PLC read that is not allowed */
-export function checkReadOnly(command: string, payload: Buffer): void {
+/**
+ * Throws for any command that could change the control, and for a login or a PLC read that is not allowed.
+ * An R_MB read must lie inside a range of `plcReads`, a table that plcReadTable made (PLC_READS by default).
+ */
+export function checkReadOnly(command: string, payload: Buffer, plcReads: PlcReadTable = PLC_READS): void {
   if (!ALLOWED_COMMANDS.has(command)) throw new Error(`${command} is not a read-only LSV2 command`);
   if (command === 'C_CC' && (payload.length !== 2 || !ALLOWED_SYSTEM_COMMANDS.has(payload.readUInt16BE(0)))) {
     throw new Error('Only the telegram size may be set with C_CC');
@@ -118,14 +121,16 @@ export function checkReadOnly(command: string, payload: Buffer): void {
   const loginName = payload.toString('latin1');
   if (command === 'A_LG' && !ALLOWED_LOGINS.has(loginName)) throw new Error(`The login "${loginName}" is not allowed`);
   if (command === 'A_LO' && payload.length > 0 && !ALLOWED_LOGINS.has(loginName)) throw new Error(`The login "${loginName}" is not allowed`);
-  if (command === 'R_MB') checkPlcMemoryRequest(payload);
+  if (command === 'R_MB') checkPlcMemoryRequest(payload, plcReads);
 }
 
-function checkPlcMemoryRequest(payload: Buffer): void {
+function checkPlcMemoryRequest(payload: Buffer, plcReads: PlcReadTable): void {
+  const tableName = plcReadTableName(plcReads);
+  if (!tableName) throw new Error('R_MB: the list of ranges is not a PLC read table of the code');
   if (payload.length !== 5) throw new Error('R_MB: the request must be a u32 address and a u8 byte count');
   const address = payload.readUInt32BE(0);
   const length = payload[4];
-  if (!plcReadFor(address, length)) throw new Error(`R_MB: ${length} bytes from address ${address} are not in PLC_READS`);
+  if (!plcReadFor(address, length, plcReads)) throw new Error(`R_MB: ${length} bytes from address ${address} are not in ${tableName}`);
 }
 
 /**
@@ -133,8 +138,8 @@ function checkPlcMemoryRequest(payload: Buffer): void {
  * or a payload that could change the control, throws here. The fake controls of the tests build their answers
  * in testSupport.ts, so no code of Chatter can build a telegram of another kind.
  */
-export function encodeRequest(command: string, payload: Buffer = Buffer.alloc(0)): Buffer {
-  checkReadOnly(command, payload);
+export function encodeRequest(command: string, payload: Buffer = Buffer.alloc(0), plcReads: PlcReadTable = PLC_READS): Buffer {
+  checkReadOnly(command, payload, plcReads);
   const length = Buffer.alloc(4);
   length.writeUInt32BE(payload.length, 0);
   return Buffer.concat([length, Buffer.from(command, 'latin1'), payload]);

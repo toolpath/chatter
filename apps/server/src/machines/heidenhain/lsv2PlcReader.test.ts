@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Lsv2Connection } from './lsv2Client.js';
 import { openPlcReader, type Lsv2PlcReader } from './lsv2PlcReader.js';
 import { cString, Lsv2Refused, u16, type PlcLayout } from './lsv2Protocol.js';
-import { PLC_READS, type PlcRead } from './plcReads.js';
+import { PLC_READS, plcReadTable, type PlcRead } from './plcReads.js';
 import {
   encodeAnswer,
   hermleSystemParameters,
@@ -234,6 +234,48 @@ describe('openPlcReader', () => {
       expect(opened.layout).toBeNull();
       await expectRefusedBeforeSending(() => opened.readPlcMemory(running.address, 1), 'did not report');
     });
+  });
+});
+
+describe('a PLC reader with another read table', () => {
+  const markers = plcReadTable('TEST_READS', [{ name: 'markers', region: 'marker', address: 43062, length: 15000 }]);
+  let control: TestControl;
+
+  afterEach(() => control.stop());
+
+  async function openWith(answer: Lsv2Answer = hermleTnc7()): Promise<Lsv2PlcReader> {
+    control = new TestControl(answer);
+    const port = await control.start();
+    const opened = await openPlcReader({ host: '127.0.0.1', port, timeoutMs: 1000 }, undefined, markers);
+    await opened.loginPlcDebug();
+    return opened;
+  }
+
+  it('reads the ranges of its table, and sends only reads that the oracle finds in that table', async () => {
+    const opened = await openWith();
+    const read = await opened.readPlcMemory(43062 + 255, 255);
+    expect(read.bytes).toEqual(plcMemory().subarray(43062 + 255, 43062 + 510));
+    opened.close();
+    expect(control.received.filter(telegram => !onlyReads(telegram, markers))).toEqual([]);
+    expect(control.received.filter(telegram => !onlyReads(telegram))).toHaveLength(1);
+  });
+
+  it('refuses a range of PLC_READS that is not in its table, before a byte goes out', async () => {
+    const opened = await openWith();
+    const before = control.received.length;
+    await expect(opened.readPlcMemory(tool.address, 1)).rejects.toThrow('not in TEST_READS');
+    await opened.readPlcMemory(43062, 1);
+    expect(control.received.length).toBe(before + 1);
+    opened.close();
+  });
+
+  it('still refuses a read outside the region that the control reported', async () => {
+    const opened = await openWith(hermleTnc7(plcMemory(), {
+      R_PR: () => hermleSystemParameters({ ...HERMLE_PLC_LAYOUT, marker: { start: 43062, end: 50000 } }),
+    }));
+    await expect(opened.readPlcMemory(50000 - 1, 2)).rejects.toThrow('marker region');
+    await expect(opened.readPlcMemory(50000 - 2, 2)).resolves.toMatchObject({ short: false });
+    opened.close();
   });
 });
 

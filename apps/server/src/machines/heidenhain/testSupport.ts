@@ -3,7 +3,7 @@ import type { Duplex } from 'stream';
 import ssh2 from 'ssh2';
 import type { AuthContext, Connection, ParsedKey, Server as SshServer } from 'ssh2';
 import { SET_BUFFER_COMMANDS, TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
-import { PLC_READS, PLC_REGIONS } from './plcReads.js';
+import { PLC_READS, PLC_REGIONS, type PlcReadTable } from './plcReads.js';
 import { hostKeyFingerprint } from './lsv2Transport.js';
 
 const { Server, utils } = ssh2;
@@ -133,14 +133,15 @@ const READS = new Set(['R_VR', 'R_PR', 'R_RI']);
 /**
  * True when the telegram only reads, or is a session command that changes nothing. This is the check of the tests,
  * written apart from checkReadOnly (lsv2Protocol.ts), so that a fault in one does not hide in the other.
+ * An R_MB read must lie in a range of `plcReads`, the table of the connection.
  */
-export function onlyReads(telegram: Telegram): boolean {
+export function onlyReads(telegram: Telegram, plcReads: PlcReadTable = PLC_READS): boolean {
   const { command, payload } = telegram;
   switch (command) {
     case 'C_CC': return payload.length === 2 && SIZE_CODES.has(payload.readUInt16BE(0));
     case 'A_LG': return LOGINS.has(payload.toString('latin1'));
     case 'A_LO': return payload.length === 0 || LOGINS.has(payload.toString('latin1'));
-    case 'R_MB': return payload.length === 5 && payload[4] >= 1 && PLC_READS.some(read =>
+    case 'R_MB': return payload.length === 5 && payload[4] >= 1 && plcReads.some(read =>
       payload.readUInt32BE(0) >= read.address && payload.readUInt32BE(0) + payload[4] <= read.address + read.length);
     default: return READS.has(command);
   }

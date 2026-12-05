@@ -24,7 +24,7 @@ import {
   TelegramReader,
   u16,
 } from './lsv2Protocol.js';
-import { PLC_READS } from './plcReads.js';
+import { PLC_READS, plcReadTable } from './plcReads.js';
 import { encodeAnswer, hermleSystemParameters } from './testSupport.js';
 
 /** The payloads below follow the layouts that pyLSV2 documents; the values are examples */
@@ -199,6 +199,29 @@ describe('the read-only guard of the encoder', () => {
     const read = Buffer.concat([plcMemoryRequest(PLC_READS[0].address, 1), Buffer.from([0])]);
     expect(() => encodeRequest('R_MB', read)).toThrow('u32 address and a u8 byte count');
     expect(() => encodeRequest('R_MB', Buffer.alloc(0))).toThrow('u32 address and a u8 byte count');
+  });
+});
+
+describe('encodeRequest with another PLC read table', () => {
+  const markers = plcReadTable('TEST_READS', [{ name: 'markers', region: 'marker', address: 43062, length: 15000 }]);
+
+  it('allows R_MB in a range of the table of the connection, and only there', () => {
+    expect(() => encodeRequest('R_MB', plcMemoryRequest(43062 + 300, 255), markers)).not.toThrow();
+    expect(() => checkReadOnly('R_MB', plcMemoryRequest(58062 - 255, 255), markers)).not.toThrow();
+    expect(() => encodeRequest('R_MB', plcMemoryRequest(58062 - 254, 255), markers)).toThrow('not in TEST_READS');
+    // A range of PLC_READS is not in this table
+    expect(() => encodeRequest('R_MB', plcMemoryRequest(PLC_READS[0].address, 1), markers)).toThrow('not in TEST_READS');
+  });
+
+  it('refuses a list that plcReadTable did not make, also when it is frozen', () => {
+    const list = Object.freeze([...PLC_READS]);
+    expect(() => encodeRequest('R_MB', plcMemoryRequest(PLC_READS[0].address, 1), list)).toThrow('not a PLC read table');
+  });
+
+  it.each(NOT_ALLOWED)('still refuses %s with each table', command => {
+    for (const table of [PLC_READS, markers]) {
+      expect(() => encodeRequest(command, plcMemoryRequest(43062, 1), table)).toThrow('not a read-only LSV2 command');
+    }
   });
 });
 

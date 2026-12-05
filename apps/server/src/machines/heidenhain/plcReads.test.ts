@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_PLC_READ, PLC_READS, plcReadFor } from './plcReads.js';
+import { MAX_PLC_READ, PLC_READS, plcReadFor, plcReadTable, plcReadTableName } from './plcReads.js';
 import { HERMLE_PLC_LAYOUT } from './testSupport.js';
 
 describe('PLC_READS', () => {
@@ -41,5 +41,30 @@ describe('plcReadFor', () => {
     expect(plcReadFor(7264, 0)).toBeUndefined();
     expect(plcReadFor(63884, 256)).toBeUndefined();
     expect(plcReadFor(7264.5, 1)).toBeUndefined();
+  });
+});
+
+describe('plcReadTable', () => {
+  const table = plcReadTable('TEST_READS', [{ name: 'markers', region: 'marker', address: 43062, length: 1000 }]);
+
+  it('makes a frozen table with a name, and plcReadFor finds a read of at most 255 bytes in it', () => {
+    expect(plcReadTableName(table)).toBe('TEST_READS');
+    expect(plcReadTableName(PLC_READS)).toBe('PLC_READS');
+    expect(Object.isFrozen(table) && Object.isFrozen(table[0])).toBe(true);
+    expect(plcReadFor(43062 + 745, 255, table)?.name).toBe('markers');
+    expect(plcReadFor(43062 + 746, 255, table)).toBeUndefined();
+    expect(plcReadFor(43062, 256, table)).toBeUndefined();
+    expect(plcReadFor(7264, 8, table)).toBeUndefined();
+  });
+
+  it('knows no name for a list that it did not make, also when the list is frozen', () => {
+    expect(plcReadTableName(Object.freeze([...PLC_READS]))).toBeUndefined();
+  });
+
+  it('refuses a range with no bytes, an address that is not a whole number, and an unknown region', () => {
+    expect(() => plcReadTable('BAD', [{ name: 'x', region: 'marker', address: 43062, length: 0 }])).toThrow('x');
+    expect(() => plcReadTable('BAD', [{ name: 'x', region: 'marker', address: 1.5, length: 1 }])).toThrow('x');
+    expect(() => plcReadTable('BAD', [{ name: 'x', region: 'memory' as 'marker', address: 64, length: 1 }])).toThrow('x');
+    expect(() => plcReadTable('BAD', [{ name: 'x', region: 'marker', address: -1, length: 1 }])).toThrow('x');
   });
 });

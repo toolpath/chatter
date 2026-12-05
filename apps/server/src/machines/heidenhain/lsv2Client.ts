@@ -29,6 +29,7 @@ import {
   type Telegram,
 } from './lsv2Protocol.js';
 import { openSshTunnel, openTcpStream, type Lsv2Stream, type SshTunnelOptions } from './lsv2Transport.js';
+import { PLC_READS, type PlcReadTable } from './plcReads.js';
 
 /** At most this many errors are read from the error list in one poll */
 const MAX_NC_ERRORS = 50;
@@ -73,6 +74,8 @@ export class Lsv2Connection {
   constructor(
     private readonly options: Lsv2ConnectionOptions,
     private readonly openStream: (options: Lsv2ConnectionOptions) => Promise<Lsv2Stream> = openLsv2Stream,
+    /** The only PLC memory that this connection may read (R_MB). The connector keeps PLC_READS. */
+    readonly plcReads: PlcReadTable = PLC_READS,
   ) {}
 
   get isOpen(): boolean {
@@ -132,7 +135,7 @@ export class Lsv2Connection {
 
   private async send(command: string, payload: Buffer, expected: string): Promise<Buffer> {
     // Build the telegram first: a command that could change the control throws here, before any check of the socket
-    const telegram = encodeRequest(command, payload);
+    const telegram = encodeRequest(command, payload, this.plcReads);
     const socket = this.socket;
     if (!socket) throw new Error('Not connected');
     if (telegram.length > this.bufferSize) {
