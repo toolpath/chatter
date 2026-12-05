@@ -44,6 +44,13 @@ The password, the key and the passphrase are saved on the Chatter server, as pla
 FTP passwords, and never sent back to the browser: the settings show only whether each one is saved.
 **The key gives a shell on the control as `user`.** Make a key for Chatter only, and keep the Chatter server safe.
 
+When you change the IP address or the SSH port, type each saved SSH secret again: the password, the key and the passphrase.
+Chatter does not send a saved secret to a new address. Before you save, the text under each box tells you to type it again.
+If a box is empty, Chatter saves nothing and shows "Type the SSH password again" (or the key, or the passphrase).
+To use no secret at the new address, click **Remove password**, **Remove key** or **Remove passphrase**.
+This rule also applies when the tunnel is off, because a tunnel that you turn on later sends the secrets to the new address.
+The boxes then show until you type or remove each secret. A new SSH username or LSV2 port does not move the secrets.
+
 ### Make a key and add it to the control
 
 On any computer with OpenSSH (macOS, Linux, Windows 10 and later):
@@ -81,6 +88,10 @@ machine page says "The SSH host key of the control changed". That happens after 
 reinstalled or the control was replaced, but it can also mean that another device answers on its address.
 When you know why it changed, an admin clicks **Forget host key** in the settings and saves: the next connection
 saves the new key.
+
+When you change the IP address or the SSH port of the machine, Chatter also forgets the saved host key, because a
+different device can answer there. The next connection saves the key of the device at the new address. Chatter does
+the same with the certificate of a Siemens control.
 
 ## What Chatter reads
 

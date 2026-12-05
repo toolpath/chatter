@@ -75,8 +75,12 @@ For the SSH tunnel it also takes `sshTunnel` (true or false, default false), `ss
 `sshPassword`, `sshPrivateKey` (the key as text) and `sshPassphrase`.
 - The three secrets work like the FTP password: the server never sends them back (replies give only `hasSshPassword`,
   `hasSshPrivateKey` and `hasSshPassphrase`), an update without one keeps it, and `""` removes it.
+- When an SSH secret is saved and the update changes `host` or `sshPort`, send that secret again, or `""` to remove it.
+  Else the reply is `400` and the server saves nothing. This also applies when `sshTunnel` is false.
+  A new `host` needs each saved password and secret: the FTP password and the SSH password, key and passphrase.
 - Replies give `sshHostKey`: the fingerprint of the control's SSH host key that Chatter saved at the first connection.
-  An update with `"sshHostKey": ""` forgets it; the server takes no other value.
+  An update with `"sshHostKey": ""` forgets it; the server takes no other value. An update that changes `host` or `sshPort`
+  also forgets it.
 See [HEIDENHAIN machines](../guide/heidenhain.md).
 
 ## Find machines (Admin)
