@@ -69,6 +69,7 @@ export default defineConfig({
           { text: 'Pi card image', link: '/develop/pi-image' },
           { text: 'If the update key leaks', link: '/develop/update-key-leak' },
           { text: 'Brother connector', link: '/develop/brother-connector' },
+          { text: 'HEIDENHAIN PLC recorder', link: '/develop/heidenhain-plc-recorder' },
         ],
       },
       {

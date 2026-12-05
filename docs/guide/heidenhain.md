@@ -163,6 +163,7 @@ the PLC memory holds text that the machine maker writes for its own screens:
 - The operating mode and the version of the PLC program.
 
 Some bits in the PLC memory changed when the operator pushed NC stop. More recordings must confirm them.
+To make a recording, use the read-only [PLC recorder](../develop/heidenhain-plc-recorder.md).
 Each machine maker writes its own PLC program, so these addresses are true only for this PLC program version.
 
 Chatter does not read the PLC memory yet. Chatter never writes to the PLC.
