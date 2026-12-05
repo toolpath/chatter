@@ -3,6 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loggedInAuth } from '../auth/testSupport.js';
 import type { Auth } from '../auth/Auth.js';
 import type { UserAccounts } from '../auth/userAccounts.js';
+import { captureLog } from '../logging/testSupport.js';
 import { Focas } from '../machines/fanuc/focas.js';
 import { SSH_HOST_KEY_LEARNED, type HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import { HardwarePoller } from '../polling/poller.js';
@@ -282,14 +283,18 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
       expect(poller.getConnector(id)).toMatchObject({ host: HOST });
     });
 
-    it('refuses a new SSH port with no SSH password, and saves nothing', async () => {
-      const id = await addMachine({ ...TNC, sshPassword: SAVED_PASSWORD });
+    it('refuses a new SSH port with no SSH secrets, names each one, and saves nothing', async () => {
+      const id = await addMachine({ ...TNC, ...ALL_SECRETS });
 
       const res = await update(id, { sshPort: 2222 });
 
       expect(res.status).toBe(400);
-      expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
-      expect(savedRow('heidenhain', id)).toMatchObject({ ssh_port: 22, ssh_password: SAVED_PASSWORD });
+      expect(await errorOf(res)).toBe('Type the SSH password and the SSH private key and the SSH key passphrase again. '
+        + 'You changed the IP address or a port. Chatter does not send a saved password, key or passphrase to a new address. '
+        + 'To use no password, key or passphrase, click Remove password, Remove key or Remove passphrase.');
+      expect(savedRow('heidenhain', id)).toMatchObject({
+        ssh_port: 22, ssh_password: SAVED_PASSWORD, ssh_private_key: KEY, ssh_passphrase: SAVED_PASSWORD,
+      });
       expect(sshStatus(id)).toMatchObject({ sshPort: 22 });
     });
 
@@ -337,13 +342,29 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
       expect(savedRow('heidenhain', id)).toMatchObject({ ssh_password: SAVED_PASSWORD, ssh_private_key: KEY, ssh_passphrase: SAVED_PASSWORD });
     });
 
-    it('refuses a new IP address also when the tunnel is off, because a later tunnel would send the saved secret there', async () => {
-      const id = await addMachine({ ...TNC, sshTunnel: false, sshPassword: SAVED_PASSWORD });
+    it.each([
+      ['the tunnel is off', false, { host: NEW_HOST }],
+      ['the tunnel is off and the update says so again', false, { host: NEW_HOST, sshTunnel: false }],
+      ['the same update turns the tunnel off', true, { host: NEW_HOST, sshTunnel: false }],
+    ])('refuses a new IP address also when %s, because a later tunnel would send the saved secret there', async (_case, sshTunnel, body) => {
+      const id = await addMachine({ ...TNC, sshTunnel, sshPassword: SAVED_PASSWORD });
+
+      const res = await update(id, body);
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
+      expect(savedRow('heidenhain', id)).toMatchObject({ host: HOST, ssh_tunnel: sshTunnel ? 1 : 0, ssh_password: SAVED_PASSWORD });
+    });
+
+    it('keeps the saved SSH host key when it refuses the save', async () => {
+      const id = await addMachine({ ...TNC, sshPassword: SAVED_PASSWORD });
+      learnHostKey(id, 'SHA256:saved');
 
       const res = await update(id, { host: NEW_HOST });
 
       expect(res.status).toBe(400);
-      expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
+      expect(savedHostKey(id)).toEqual({ ssh_host_key: 'SHA256:saved' });
+      expect(sshStatus(id)).toMatchObject({ host: HOST, sshHostKey: 'SHA256:saved' });
     });
 
     it('forgets the saved SSH host key with a new IP address, also in the database, as it forgets a Siemens certificate', async () => {
@@ -356,6 +377,24 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
       expect(res.status).toBe(200);
       expect(savedHostKey(id)).toEqual({ ssh_host_key: '' });
       expect(sshStatus(id)).toMatchObject({ sshHostKey: '' });
+    });
+
+    it('logs the forgotten host key, and a restart of Chatter does not bring it back', async () => {
+      const id = await addMachine(TNC);
+      learnHostKey(id, 'SHA256:saved');
+      const log = captureLog();
+      try {
+        expect((await update(id, { sshPort: 2222 })).status).toBe(200);
+        expect(log.text('info')).toContain('Forgot the SSH host key of the control');
+        expect(log.text('info')).toContain(id);
+      } finally {
+        log.restore();
+      }
+
+      poller.stop();
+      poller = new HardwarePoller(db);
+      await poller.loadFromDatabase();
+      expect(sshStatus(id)).toMatchObject({ sshPort: 2222, sshHostKey: '' });
     });
 
     it('changes the IP address and the SSH port when no SSH secret is saved', async () => {
