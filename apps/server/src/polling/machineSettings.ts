@@ -6,7 +6,7 @@ import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js'
 import { DmgMoriConnector } from '../machines/mtconnect/DmgMoriConnector.js';
 import type { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector } from '../machines/siemens/SiemensConnector.js';
-import type { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
+import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import { DEFAULT_SSH_PORT, DEFAULT_SSH_USER } from '@local-chatter/shared';
 import { DEFAULT_DATA_PORTS, DEFAULT_HAAS_QUERY_PORT } from './machinePorts.js';
 import type {
@@ -213,34 +213,45 @@ interface DestinationUpdate {
   ftpPassword?: string;
   opcuaPort?: number;
   opcuaPassword?: string;
+  sshPort?: number;
+  sshPassword?: string;
+  sshPrivateKey?: string;
+  sshPassphrase?: string;
 }
 
 /**
  * A saved password goes only to the address where the user saved it, so a typing error cannot send it to a different device.
- * A new IP address, or a new port of the password (FTP port, OPC UA port), moves the password.
+ * A new IP address, or a new port of the password (FTP port, OPC UA port, SSH port), moves the password.
+ * The SSH secrets of a HEIDENHAIN machine (password, private key, key passphrase) go to the SSH port, also while the tunnel is off,
+ * because a later tunnel sends them there.
  * Then the change must have the password again. An empty password removes it.
  * A new username does not move the password: it still goes to the same machine and port.
  * The rule is in the shared package (mustTypePasswordAgain), so the web form shows the same rule.
  * Throws PasswordNeededError, before anything is saved.
  */
 export function checkSavedPasswordsStay(connector: BaseMachineConnector, updates: DestinationUpdate): void {
-  const missing: string[] = [];
-  if (mustTypePasswordAgain({
-    hasSavedPassword: connector.hasFtpPassword,
-    isPasswordSent: updates.ftpPassword !== undefined,
-    saved: { host: connector.host, port: connector.ftpPort },
-    change: { host: updates.host, port: updates.ftpPort },
-  })) {
-    missing.push('FTP password');
+  const moves = (hasSavedPassword: boolean, newPassword: string | undefined, port: number, newPort: number | undefined) =>
+    mustTypePasswordAgain({
+      hasSavedPassword,
+      isPasswordSent: newPassword !== undefined,
+      saved: { host: connector.host, port },
+      change: { host: updates.host, port: newPort },
+    });
+  const secrets: [string, boolean][] = [
+    ['FTP password', moves(connector.hasFtpPassword, updates.ftpPassword, connector.ftpPort, updates.ftpPort)],
+  ];
+  if (connector instanceof SiemensConnector) {
+    secrets.push(['OPC UA password', moves(connector.hasOpcuaPassword, updates.opcuaPassword, connector.opcuaPort, updates.opcuaPort)]);
   }
-  if (connector instanceof SiemensConnector && mustTypePasswordAgain({
-    hasSavedPassword: connector.hasOpcuaPassword,
-    isPasswordSent: updates.opcuaPassword !== undefined,
-    saved: { host: connector.host, port: connector.opcuaPort },
-    change: { host: updates.host, port: updates.opcuaPort },
-  })) {
-    missing.push('OPC UA password');
+  if (connector instanceof HeidenhainConnector) {
+    const sshMoves = (hasSaved: boolean, newSecret: string | undefined) => moves(hasSaved, newSecret, connector.sshPort, updates.sshPort);
+    secrets.push(
+      ['SSH password', sshMoves(connector.hasSshPassword, updates.sshPassword)],
+      ['SSH private key', sshMoves(connector.hasSshPrivateKey, updates.sshPrivateKey)],
+      ['SSH key passphrase', sshMoves(connector.hasSshPassphrase, updates.sshPassphrase)],
+    );
   }
+  const missing = secrets.filter(([, isMoved]) => isMoved).map(([name]) => name);
   if (missing.length === 0) return;
   throw new PasswordNeededError(`Type the ${missing.join(' and the ')} again. `
     + 'You changed the IP address or a port. Chatter does not send a saved password to a new address. '

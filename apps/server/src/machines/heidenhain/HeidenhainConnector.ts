@@ -245,9 +245,9 @@ export class HeidenhainConnector extends BaseMachineConnector {
       sshTunnel: this.ssh.enabled,
       sshPort: this.ssh.port,
       sshUser: this.ssh.username,
-      hasSshPassword: this.ssh.password !== '',
-      hasSshPrivateKey: this.ssh.privateKey !== '',
-      hasSshPassphrase: this.ssh.passphrase !== '',
+      hasSshPassword: this.hasSshPassword,
+      hasSshPrivateKey: this.hasSshPrivateKey,
+      hasSshPassphrase: this.hasSshPassphrase,
       sshHostKey: this.ssh.hostKey,
       ftpPort: this.ftpPort,
       ftpUser: this.ftpUser,
@@ -297,6 +297,23 @@ export class HeidenhainConnector extends BaseMachineConnector {
       if (value !== undefined) (this.ssh as unknown as Record<string, unknown>)[key] = value;
     }
     this.disconnect();
+  }
+
+  /** The port of the SSH server, where the saved SSH secrets go */
+  get sshPort(): number {
+    return this.ssh.port;
+  }
+
+  get hasSshPassword(): boolean {
+    return this.ssh.password !== '';
+  }
+
+  get hasSshPrivateKey(): boolean {
+    return this.ssh.privateKey !== '';
+  }
+
+  get hasSshPassphrase(): boolean {
+    return this.ssh.passphrase !== '';
   }
 
   /** The next poll connects on the new port */

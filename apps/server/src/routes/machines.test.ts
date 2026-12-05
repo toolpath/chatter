@@ -22,6 +22,10 @@ interface SavedRow {
   ftp_password: string;
   opcua_port?: number;
   opcua_password?: string;
+  ssh_port?: number;
+  ssh_password?: string;
+  ssh_private_key?: string;
+  ssh_passphrase?: string;
 }
 
 // F-10: a saved password must not go to an address that the user typed wrong
@@ -57,7 +61,7 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
   const savedRow = (type: string, id: string) =>
     db.prepare(`SELECT * FROM ${type}_machines WHERE id = ?`).get(id) as SavedRow;
 
-  describe.each(['brother', 'haas', 'mtconnect', 'fanuc', 'siemens'] as const)('a %s machine with a saved FTP password', type => {
+  describe.each(['brother', 'haas', 'mtconnect', 'fanuc', 'siemens', 'heidenhain'] as const)('a %s machine with a saved FTP password', type => {
     let id: string;
 
     beforeEach(async () => {
@@ -245,6 +249,89 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
 
       expect(res.status).toBe(200);
       expect(savedRow('siemens', id)).toMatchObject({ host: NEW_HOST, opcua_port: 4841, ftp_password: '', opcua_password: '' });
+    });
+  });
+
+  describe('a HEIDENHAIN machine with saved SSH secrets', () => {
+    const KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nsaved\n-----END OPENSSH PRIVATE KEY-----\n';
+    const NEW_KEY = '-----BEGIN OPENSSH PRIVATE KEY-----\nnew\n-----END OPENSSH PRIVATE KEY-----\n';
+    const TNC = { type: 'heidenhain', name: 'TNC 640', host: HOST, sshTunnel: true, sshPort: 22 } as const;
+    const ALL_SECRETS = { sshPassword: SAVED_PASSWORD, sshPrivateKey: KEY, sshPassphrase: SAVED_PASSWORD };
+    const sshStatus = (id: string) => poller.getConnector(id)?.getStatus();
+
+    it('refuses a new IP address with no SSH secrets, names each one, and saves nothing', async () => {
+      const id = await addMachine({ ...TNC, ...ALL_SECRETS });
+
+      const res = await update(id, { host: NEW_HOST });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toBe('Type the SSH password and the SSH private key and the SSH key passphrase again. '
+        + 'You changed the IP address or a port. Chatter does not send a saved password to a new address. '
+        + 'To use no password, click Remove password.');
+      expect(savedRow('heidenhain', id)).toMatchObject({
+        host: HOST, ssh_password: SAVED_PASSWORD, ssh_private_key: KEY, ssh_passphrase: SAVED_PASSWORD,
+      });
+      expect(poller.getConnector(id)).toMatchObject({ host: HOST });
+    });
+
+    it('refuses a new SSH port with no SSH password, and saves nothing', async () => {
+      const id = await addMachine({ ...TNC, sshPassword: SAVED_PASSWORD });
+
+      const res = await update(id, { sshPort: 2222 });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
+      expect(savedRow('heidenhain', id)).toMatchObject({ ssh_port: 22, ssh_password: SAVED_PASSWORD });
+      expect(sshStatus(id)).toMatchObject({ sshPort: 22 });
+    });
+
+    it('refuses a new IP address when only the private key comes again, and the passphrase stays behind', async () => {
+      const id = await addMachine({ ...TNC, sshPrivateKey: KEY, sshPassphrase: SAVED_PASSWORD });
+
+      const res = await update(id, { host: NEW_HOST, sshPrivateKey: NEW_KEY });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toMatch(/^Type the SSH key passphrase again\. /);
+      expect(savedRow('heidenhain', id)).toMatchObject({ host: HOST, ssh_private_key: KEY });
+    });
+
+    it('saves a new IP address and SSH port when each saved SSH secret comes again or is removed', async () => {
+      const id = await addMachine({ ...TNC, ...ALL_SECRETS });
+
+      const res = await update(id, { host: NEW_HOST, sshPort: 2222, sshPassword: '', sshPrivateKey: NEW_KEY, sshPassphrase: NEW_PASSWORD });
+
+      expect(res.status).toBe(200);
+      expect(savedRow('heidenhain', id)).toMatchObject({
+        host: NEW_HOST, ssh_port: 2222, ssh_password: '', ssh_private_key: NEW_KEY, ssh_passphrase: NEW_PASSWORD,
+      });
+      expect(sshStatus(id)).toMatchObject({ host: NEW_HOST, sshPort: 2222, hasSshPassword: false, hasSshPrivateKey: true });
+    });
+
+    it('keeps the SSH secrets after a change of the SSH user, the LSV2 port or the FTP port, because they go to the same SSH server', async () => {
+      const id = await addMachine({ ...TNC, ...ALL_SECRETS });
+
+      const res = await update(id, { sshUser: 'operator', lsv2Port: 19001, ftpPort: 2121, sshTunnel: false });
+
+      expect(res.status).toBe(200);
+      expect(savedRow('heidenhain', id)).toMatchObject({ ssh_password: SAVED_PASSWORD, ssh_private_key: KEY, ssh_passphrase: SAVED_PASSWORD });
+    });
+
+    it('refuses a new IP address also when the tunnel is off, because a later tunnel would send the saved secret there', async () => {
+      const id = await addMachine({ ...TNC, sshTunnel: false, sshPassword: SAVED_PASSWORD });
+
+      const res = await update(id, { host: NEW_HOST });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
+    });
+
+    it('changes the IP address and the SSH port when no SSH secret is saved', async () => {
+      const id = await addMachine(TNC);
+
+      const res = await update(id, { host: NEW_HOST, sshPort: 2222 });
+
+      expect(res.status).toBe(200);
+      expect(savedRow('heidenhain', id)).toMatchObject({ host: NEW_HOST, ssh_port: 2222 });
     });
   });
 });
