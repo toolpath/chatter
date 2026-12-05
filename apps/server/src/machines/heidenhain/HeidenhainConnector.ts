@@ -315,11 +315,13 @@ export class HeidenhainConnector extends BaseMachineConnector {
 
   /**
    * Forget the saved host key, and tell the poller to save that. The next SSH connection trusts the key that it gets,
-   * as at the first connection.
+   * as at the first connection. With no saved key, it only disconnects, as SiemensConnector.forgetServerCertificate.
    */
   forgetSshHostKey(): void {
-    this.ssh.hostKey = '';
-    this.emit(SSH_HOST_KEY_FORGOTTEN);
+    if (this.ssh.hostKey !== '') {
+      this.ssh.hostKey = '';
+      this.emit(SSH_HOST_KEY_FORGOTTEN);
+    }
     this.disconnect();
   }
 

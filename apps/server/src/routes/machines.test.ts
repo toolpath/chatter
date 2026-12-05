@@ -4,7 +4,7 @@ import { loggedInAuth } from '../auth/testSupport.js';
 import type { Auth } from '../auth/Auth.js';
 import type { UserAccounts } from '../auth/userAccounts.js';
 import { Focas } from '../machines/fanuc/focas.js';
-import { SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
+import { SSH_HOST_KEY_LEARNED, type HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
 import { HardwarePoller } from '../polling/poller.js';
 import { applySchema } from '../storage/schema.js';
 import type { AddMachineRequest } from '../types/index.js';
@@ -259,6 +259,13 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
     const TNC = { type: 'heidenhain', name: 'TNC 640', host: HOST, sshTunnel: true, sshPort: 22 } as const;
     const ALL_SECRETS = { sshPassword: SAVED_PASSWORD, sshPrivateKey: KEY, sshPassphrase: SAVED_PASSWORD };
     const sshStatus = (id: string) => poller.getConnector(id)?.getStatus();
+    const savedHostKey = (id: string) => db.prepare('SELECT ssh_host_key FROM heidenhain_machines WHERE id = ?').get(id);
+    /** What the first SSH connection does: the connector keeps the host key, and the poller saves it */
+    const learnHostKey = (id: string, hostKey: string) => {
+      const connector = poller.getConnector(id) as HeidenhainConnector;
+      connector.updateSshSettings({ hostKey });
+      connector.emit(SSH_HOST_KEY_LEARNED, hostKey);
+    };
 
     it('refuses a new IP address with no SSH secrets, names each one, and saves nothing', async () => {
       const id = await addMachine({ ...TNC, ...ALL_SECRETS });
@@ -328,13 +335,13 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
 
     it('forgets the saved SSH host key with a new IP address, also in the database, as it forgets a Siemens certificate', async () => {
       const id = await addMachine(TNC);
-      poller.getConnector(id)!.emit(SSH_HOST_KEY_LEARNED, 'SHA256:saved');
-      expect(db.prepare('SELECT ssh_host_key FROM heidenhain_machines WHERE id = ?').get(id)).toEqual({ ssh_host_key: 'SHA256:saved' });
+      learnHostKey(id, 'SHA256:saved');
+      expect(savedHostKey(id)).toEqual({ ssh_host_key: 'SHA256:saved' });
 
       const res = await update(id, { host: NEW_HOST });
 
       expect(res.status).toBe(200);
-      expect(db.prepare('SELECT ssh_host_key FROM heidenhain_machines WHERE id = ?').get(id)).toEqual({ ssh_host_key: '' });
+      expect(savedHostKey(id)).toEqual({ ssh_host_key: '' });
       expect(sshStatus(id)).toMatchObject({ sshHostKey: '' });
     });
 

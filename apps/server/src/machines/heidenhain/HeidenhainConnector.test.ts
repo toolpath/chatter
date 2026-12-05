@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { isMachineRunning } from '@local-chatter/shared';
 import { applyHeidenhainUpdate } from '../../polling/machineSettings.js';
-import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
+import { HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import type { Lsv2ConnectionOptions, Lsv2Session } from './lsv2Client.js';
 import {
@@ -300,6 +300,35 @@ describe('HeidenhainConnector with the SSH tunnel', () => {
       expect(learned).not.toHaveBeenCalled();
       expect(connector.getStatus()).toMatchObject({ connected: false, sshHostKey: '' });
       expect(connector.checkConnection()).toBe(false);
+    });
+  });
+
+  describe('forgetSshHostKey', () => {
+    it('tells the poller to save the empty key, and disconnects', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+      const forgotten = vi.fn();
+      connector.on(SSH_HOST_KEY_FORGOTTEN, forgotten);
+      await connector.poll();
+
+      connector.forgetSshHostKey();
+
+      expect(forgotten).toHaveBeenCalledTimes(1);
+      expect(session.closed).toBe(true);
+      expect(connector.getStatus()).toMatchObject({ connected: false, sshHostKey: '' });
+    });
+
+    it('tells nothing when no host key is saved, but still disconnects', async () => {
+      const connector = tunnelled();
+      session.hostKey = undefined;
+      const forgotten = vi.fn();
+      connector.on(SSH_HOST_KEY_FORGOTTEN, forgotten);
+      await connector.poll();
+
+      connector.forgetSshHostKey();
+
+      expect(forgotten).not.toHaveBeenCalled();
+      expect(session.closed).toBe(true);
+      expect(connector.connected).toBe(false);
     });
   });
 
