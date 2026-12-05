@@ -42,6 +42,7 @@ npm test
 - **User data:** Docker Compose takes the project name from the folder name `chatter` (`tools/release/make-docker-package.sh` zips that folder, and the Pi uses `/opt/chatter`). So the volumes are `chatter_chatterbox-data` and `chatter_victoriametrics-data`. Keep the folder name and the volume names in `docker-compose.yml`, or an update cannot find the user's data.
 - **Doc links in released apps:** older app versions link to `guide/update#back-up` and `guide/manage`. Keep these pages and anchors.
 - **History restore:** keep `-dedup.minScrapeInterval=1ms` for VictoriaMetrics in `docker-compose.yml`. Without it, a second restore of a machine history doubles its samples.
+- **HEIDENHAIN read-only:** Chatter never writes to a HEIDENHAIN control or its PLC. The LSV2 encoder sends only the commands in `READ_ONLY_COMMANDS`, and `R_MB` reads only the ranges of `PLC_READS` (`apps/server/src/machines/heidenhain/plcReads.ts`). If a check blocks a value, drop the value, not the check.
 - **Closed ports:** VictoriaMetrics, vmalert and the alert port 3002 have no login. Keep them unpublished in `docker-compose.yml`. Keep VictoriaMetrics and vmalert only on the internal network `history`, with `internal: true`.
 - **Container rights:** each service in `docker-compose.yml` keeps `cap_drop: [ALL]`, `no-new-privileges:true` and a `pids_limit`. Do not add `cap_add` or `privileged` (see [docs/security.md](docs/security.md#container-rights)).
 

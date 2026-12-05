@@ -17,6 +17,7 @@ import {
   type OpenedPorts,
 } from './composePorts';
 import { anchorsOf, docsLinksIn, docsPageFile, headingLinksIn } from './docsLinks';
+import { readOnlyCommandsIn, readOnlyViolations } from './heidenhainReadOnly';
 
 const ROOT = join(import.meta.dirname, '../..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -120,6 +121,28 @@ describe('update helper', () => {
     const enabled = enableCommand.split(/[\s\\]+/).filter(Boolean);
     expect(units).toEqual(expect.arrayContaining(['chatter.service', 'chatter-pi-health.service', 'chatter-boot-log.service']));
     expect(enabled).toEqual(expect.arrayContaining(units));
+  });
+});
+
+describe('HEIDENHAIN read-only', () => {
+  // Chatter never writes to a HEIDENHAIN control or its PLC. A wrong write can move a machine or break a part.
+  // The test files are not checked: the refusal tests must name the commands that the encoder refuses,
+  // and a test file never runs in Chatter. testSupport.ts (the fake control) is checked.
+  const folder = 'apps/server/src/machines/heidenhain';
+  const sources = (readdirSync(join(ROOT, folder), { recursive: true }) as string[])
+    .filter(file => file.endsWith('.ts') && !file.endsWith('.test.ts'));
+
+  it('finds the source files of the connector', () => {
+    expect(sources).toEqual(expect.arrayContaining(['lsv2Protocol.ts', 'lsv2Client.ts', 'lsv2PlcReader.ts', 'plcReads.ts', 'testSupport.ts']));
+  });
+
+  it.each(sources)('%s has no write-type LSV2 command, no SSH command or file transfer, and no file write', file => {
+    expect(readOnlyViolations(read(`${folder}/${file}`))).toEqual([]);
+  });
+
+  it('lets the encoder send only the reads and the session commands', () => {
+    // To add a command here, make sure that it only reads, and say why in the pull request
+    expect(readOnlyCommandsIn(read(`${folder}/lsv2Protocol.ts`))).toEqual(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
   });
 });
 
