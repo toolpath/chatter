@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { isMachineRunning } from '@local-chatter/shared';
 import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
@@ -54,12 +54,12 @@ class FakeSession implements Lsv2Session {
 
 describe('HeidenhainConnector', () => {
   let session: FakeSession;
-  let openSession: ReturnType<typeof vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>>;
+  let openSession: Mock<(options: Lsv2ConnectionOptions) => Promise<Lsv2Session>>;
   let connector: HeidenhainConnector;
 
   beforeEach(() => {
     session = new FakeSession();
-    openSession = vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>(async () => session);
+    openSession = vi.fn<(options: Lsv2ConnectionOptions) => Promise<Lsv2Session>>(async () => session);
     connector = new HeidenhainConnector({ id: 'tnc1', name: 'DVF 5000', host: '192.168.1.80' }, openSession);
   });
 
@@ -231,12 +231,12 @@ describe('HeidenhainConnector', () => {
 
 describe('HeidenhainConnector with the SSH tunnel', () => {
   let session: FakeSession;
-  let openSession: ReturnType<typeof vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>>;
+  let openSession: Mock<(options: Lsv2ConnectionOptions) => Promise<Lsv2Session>>;
 
   beforeEach(() => {
     session = new FakeSession();
     session.hostKey = 'SHA256:first';
-    openSession = vi.fn<[Lsv2ConnectionOptions], Promise<Lsv2Session>>(async () => session);
+    openSession = vi.fn<(options: Lsv2ConnectionOptions) => Promise<Lsv2Session>>(async () => session);
   });
 
   const tunnelled = (extra = {}) => new HeidenhainConnector({
