@@ -34,6 +34,11 @@ export interface SavedSshSettings {
   forgetHostKey: boolean;
   /** A new IP address or SSH port moves the saved secret: the server refuses the save until the user types it again or removes it */
   mustTypeAgain: { password: boolean; privateKey: boolean; passphrase: boolean };
+  /**
+   * A new IP address or SSH port moves a saved secret, also after the user typed it again or removed it.
+   * With the tunnel off, the boxes show while this is true, so they do not close while the user types.
+   */
+  secretsMove: boolean;
   toggle: (what: 'removePassword' | 'removePrivateKey' | 'removePassphrase' | 'forgetHostKey') => void;
 }
 
@@ -95,8 +100,6 @@ function SecretHint({ what, typed, hasSaved, removing, mustTypeAgain, onToggleRe
  */
 export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }: SshTunnelFieldsProps) {
   const id = (name: string) => `${idPrefix}-ssh-${name}`;
-  // With the tunnel off, the boxes still show while a saved secret must be typed again, so the user can do it
-  const mustTypeAgain = saved ? Object.values(saved.mustTypeAgain).some(Boolean) : false;
 
   const readKeyFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -120,7 +123,8 @@ export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }:
       <p className="m-0 text-xs text-zinc-300">
         Turn this on when the control takes the connection on port 19000 but never answers: newer TNC software allows LSV2 only through SSH.
       </p>
-      {(values.sshTunnel || mustTypeAgain) && (
+      {/* With the tunnel off, the boxes still show while a saved secret moves, so the user can type it again or remove it */}
+      {(values.sshTunnel || saved?.secretsMove) && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(12.5rem,1fr))] gap-3.5">
           <Field id={id('user')} label="SSH username">
             <TextInput

@@ -7,7 +7,7 @@ import { AGENT_MAKERS } from '../../machines/machineStatus';
 import type { MacroConfig, Machine, OpcUaSecurity } from '../../types';
 import { DEFAULT_MTCONNECT_PORT, opcuaSecurityWarning } from '../../types';
 import {
-  DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, sshSecretMustTypeAgain, type EditFormState, type PasswordHint, type SshSecret,
+  DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, sshSecretMoves, sshSecretMustTypeAgain, type EditFormState, type PasswordHint, type SshSecret,
 } from './editForm';
 import { TrustedCertificate } from './opcuaCertificate';
 import { SshTunnelFields, type SavedSshSettings, type SshTunnelValues } from './SshTunnelFields';
@@ -179,6 +179,7 @@ function savedSshSettings({ form, saved, hasSshSecrets, setField, machine }: {
       privateKey: mustTypeAgain('sshPrivateKey'),
       passphrase: mustTypeAgain('sshPassphrase'),
     },
+    secretsMove: Object.values(hasSshSecrets).some(hasSaved => sshSecretMoves(form, saved, hasSaved)),
     toggle: what => setField(flags[what], !form[flags[what]]),
   };
 }

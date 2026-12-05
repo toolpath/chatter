@@ -257,6 +257,11 @@ export function sshSecretMustTypeAgain(form: EditFormState, saved: EditFormState
   return movesSavedPassword(form, saved, hasSavedSecret, 'sshPort', isSent);
 }
 
+/** True when the form moves a saved SSH secret to a new IP address or SSH port, also when the user typed it again or removed it */
+export function sshSecretMoves(form: EditFormState, saved: EditFormState, hasSavedSecret: boolean): boolean {
+  return movesSavedPassword(form, saved, hasSavedSecret, 'sshPort', false);
+}
+
 /** `saved`: the form as the server has it, to find a new address */
 export function ftpPasswordHint(form: EditFormState, hasSavedPassword: boolean, saved: EditFormState): PasswordHint {
   return passwordHint(form, saved, hasSavedPassword, 'ftpPort');

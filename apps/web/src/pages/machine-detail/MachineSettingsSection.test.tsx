@@ -358,6 +358,41 @@ describe('MachineSettingsSection', () => {
       expect(sshPassword()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSWORD_AGAIN));
     });
 
+    it('keeps the SSH boxes while the user types the secret with the tunnel off, and saves the whole secret', async () => {
+      const onUpdate = renderSection(heidenhain({ sshTunnel: false, hasSshPrivateKey: false, hasSshPassphrase: false }));
+
+      type('IP address', NEW_HOST);
+      // One keystroke at a time: the boxes must stay after the first one
+      type('SSH password (if the control takes one)', 'n');
+      type('SSH password (if the control takes one)', 'new-secret');
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+      expect(onUpdate.mock.calls[0][1]).toMatchObject({ host: NEW_HOST, sshTunnel: false, sshPassword: 'new-secret' });
+    });
+
+    it('keeps the SSH boxes and the Keep link after Remove with the tunnel off, and saves the removal', async () => {
+      const onUpdate = renderSection(heidenhain({ sshTunnel: false, hasSshPrivateKey: false, hasSshPassphrase: false }));
+
+      type('IP address', NEW_HOST);
+      fireEvent.click(screen.getByRole('button', { name: 'Remove password' }));
+      expect(screen.getByRole('button', { name: 'Keep password' })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+      await waitFor(() => expect(onUpdate).toHaveBeenCalled());
+      expect(onUpdate.mock.calls[0][1]).toMatchObject({ host: NEW_HOST, sshTunnel: false, sshPassword: '' });
+    });
+
+    it('hides the SSH boxes with the tunnel off when the address comes back', () => {
+      renderSection(heidenhain({ sshTunnel: false, hasSshPrivateKey: false, hasSshPassphrase: false }));
+
+      type('IP address', NEW_HOST);
+      type('SSH password (if the control takes one)', 'new-secret');
+      type('IP address', testMachine().host);
+
+      expect(screen.queryByLabelText('SSH password (if the control takes one)')).not.toBeInTheDocument();
+    });
+
     it('does not ask after a save that removes the secret, before the new machine status comes', async () => {
       renderSection(heidenhain({ hasSshPrivateKey: false, hasSshPassphrase: false }), vi.fn().mockResolvedValue(true));
 

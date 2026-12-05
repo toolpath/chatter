@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  EMPTY_EDIT_FORM, editFormFromMachine, editFormToUpdate, ftpPasswordHint, opcuaPasswordHint, sshSecretMustTypeAgain, withoutPasswordChange,
+  EMPTY_EDIT_FORM, editFormFromMachine, editFormToUpdate, ftpPasswordHint, opcuaPasswordHint, sshSecretMoves, sshSecretMustTypeAgain, withoutPasswordChange,
 } from './editForm';
 import { testMachine } from '../../test/testMachine';
 import type { MacroConfig } from '../../types';
@@ -210,5 +210,21 @@ describe('sshSecretMustTypeAgain', () => {
     const form = { ...saved, host: '192.168.1.99', sshPassword: 'x' };
     expect(sshSecretMustTypeAgain(form, saved, 'sshPassword', true)).toBe(false);
     expect(sshSecretMustTypeAgain(form, saved, 'sshPrivateKey', true)).toBe(true);
+  });
+});
+
+describe('sshSecretMoves', () => {
+  const saved = { ...EMPTY_EDIT_FORM, host: '192.168.1.80', sshPort: 22 };
+
+  it('stays true after the user types the secret again or removes it, so the boxes do not close', () => {
+    const moved = { ...saved, host: '192.168.1.99' };
+    expect(sshSecretMoves({ ...moved, sshPassword: 'x' }, saved, true)).toBe(true);
+    expect(sshSecretMoves({ ...moved, removeSshPassword: true }, saved, true)).toBe(true);
+    expect(sshSecretMoves({ ...saved, sshPort: 2222 }, saved, true)).toBe(true);
+  });
+
+  it('is false with no saved secret, or at the saved address', () => {
+    expect(sshSecretMoves({ ...saved, host: '192.168.1.99' }, saved, false)).toBe(false);
+    expect(sshSecretMoves({ ...saved, sshUser: 'operator' }, saved, true)).toBe(false);
   });
 });
