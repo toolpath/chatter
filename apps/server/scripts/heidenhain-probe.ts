@@ -109,7 +109,7 @@ function parseArgs(argv: string[]): Options {
       case '--ssh-passphrase': ssh.passphrase = value(); break;
       case '--ssh-user': ssh.username = value(); break;
       case '--ssh-port': ssh.port = number(); break;
-      case '--help': case '-h': usage();
+      case '--help': case '-h': usage(); break;
       default:
         if (arg.startsWith('--')) usage(`Unknown option ${arg}`);
         positional.push(arg);

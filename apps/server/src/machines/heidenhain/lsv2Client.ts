@@ -298,7 +298,7 @@ async function openSessionOn(connection: Lsv2Connection, options: Lsv2Connection
     } catch (error) {
       if (error instanceof Lsv2Refused) {
         throw new Error(`The control (${version.control || 'HEIDENHAIN'}) refused the DNC login (error ${error.code}). `
-          + 'Chatter needs it to read the run status: the control needs the DNC option (#18), and remote access allowed.');
+          + 'Chatter needs it to read the run status: the control needs the DNC option (#18), and remote access allowed.', { cause: error });
       }
       throw error;
     }
@@ -327,7 +327,7 @@ async function loginInspect(connection: Lsv2Connection, options: Lsv2ConnectionO
     throw new Error(options.ssh
       ? `The control did not answer LSV2 through the SSH tunnel (${reason}). ${APPROVAL_HINT} Or another client holds the session.`
       : `The control did not answer LSV2 (${reason}). ${APPROVAL_HINT} `
-        + 'Or it needs LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.');
+        + 'Or it needs LSV2 through SSH (turn on the SSH tunnel), or another client holds the session.', { cause: error });
   }
 }
 
