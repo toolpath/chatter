@@ -182,7 +182,7 @@ describe('HEIDENHAIN read-only', () => {
   it('classifies each script: the PLC recorder, the probe, a test, or not code', () => {
     expect(scriptFiles.filter(file => scriptKind(file) === 'unclassified')).toEqual([]);
     expect(scriptFiles.filter(file => scriptKind(file) === 'recorder')).toEqual([
-      'heidenhain-plc-diff.ts', 'heidenhain-plc-record.ts', 'heidenhain-plc/diff.ts', 'heidenhain-plc/recorder.ts',
+      'heidenhain-plc-diff.ts', 'heidenhain-plc-record.ts', 'heidenhain-plc/args.ts', 'heidenhain-plc/diff.ts', 'heidenhain-plc/recorder.ts',
     ]);
     expect(scriptFiles.filter(file => scriptKind(file) === 'probe')).toEqual([PROBE_FILE]);
   });

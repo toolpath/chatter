@@ -14,65 +14,17 @@
  *                            for example --track ovr for the marks "ovr 100", "ovr 50"
  *   --limit <n>              show at most n lines of each list (default 40)
  */
-import { parseWindow, placeOf, splitSamples, trackCandidates, trackSegments, windowCandidates, windowsBetween, type SampleWindow } from './heidenhain-plc/diff.js';
+import { argsOrExit, DIFF_USAGE, parseDiffArgs, type DiffArgs } from './heidenhain-plc/args.js';
+import { placeOf, splitSamples, trackCandidates, trackSegments, windowCandidates, windowsBetween, type SampleWindow } from './heidenhain-plc/diff.js';
 import { readRecording } from './heidenhain-plc/recorder.js';
 
-interface Options {
-  folder: string;
-  between?: [string, string];
-  windows: SampleWindow[];
-  ignore: SampleWindow[];
-  margin: number;
-  track: string[];
-  limit: number;
-}
-
-const USAGE = 'Usage: npx tsx scripts/heidenhain-plc-diff.ts <folder> [--between hold resume] [--window 113-130 ...] '
-  + '[--ignore 34-43 ...] [--margin 1] [--track ovr ...] [--limit 40]';
-
-function usage(message?: string): never {
-  if (message) console.error(message);
-  console.error(USAGE);
-  process.exit(message ? 2 : 0);
-}
-
-function parseArgs(argv: string[]): Options {
-  const options: Omit<Options, 'folder'> & { folder?: string } = { windows: [], ignore: [], margin: 1, track: [], limit: 40 };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    const value = (): string => argv[++i] ?? usage(`${arg} needs a value`);
-    const count = (): number => {
-      const n = Number(value());
-      return Number.isInteger(n) && n >= 0 ? n : usage(`${arg} needs a whole number`);
-    };
-    const window = (): SampleWindow => {
-      try {
-        return parseWindow(value());
-      } catch (error) {
-        return usage((error as Error).message);
-      }
-    };
-    switch (arg) {
-      case '--between': options.between = [value(), value()]; break;
-      case '--window': options.windows.push(window()); break;
-      case '--ignore': options.ignore.push(window()); break;
-      case '--margin': options.margin = count(); break;
-      case '--track': options.track.push(value()); break;
-      case '--limit': options.limit = count(); break;
-      case '--help': case '-h': usage(); break;
-      default:
-        if (arg.startsWith('-') || options.folder) usage(`Unknown option ${arg}`);
-        options.folder = arg;
-    }
-  }
-  return { ...options, folder: options.folder ?? usage('Give the folder of a recording') };
-}
+type Options = DiffArgs;
 
 const hex = (value: number) => `0x${value.toString(16).padStart(2, '0')}`;
 const windowText = (window: SampleWindow) => (window.from === window.to ? `${window.from}` : `${window.from}-${window.to}`);
 
 function main(): void {
-  const options = parseArgs(process.argv.slice(2));
+  const options = argsOrExit(() => parseDiffArgs(process.argv.slice(2)), DIFF_USAGE);
   const recording = readRecording(options.folder);
   const { index, samples, events } = recording;
   console.log(`${options.folder}: ${samples.length} samples of ${index.control}, PLC ${index.plc}, ${events.length} marks.`);
