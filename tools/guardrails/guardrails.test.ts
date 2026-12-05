@@ -21,11 +21,15 @@ import {
   CONNECTION_FILE,
   constantIn,
   isConnectorSource,
-  isRecorderSource,
   loginNamesIn,
+  plcTableViolations,
+  probeViolations,
+  PROBE_FILE,
   readOnlyCommandsIn,
   readOnlyViolations,
+  RECORDER_SRC_IMPORTS,
   recorderViolations,
+  scriptKind,
   SSH_CLIENT_METHODS,
   TABLE_FILES,
   TEST_SUPPORT_FILE,
@@ -170,18 +174,55 @@ describe('HEIDENHAIN read-only', () => {
     expect(TABLE_FILES).toEqual(['plcReads.ts', 'plcSurveyReads.ts']);
   });
 
-  // The PLC recorder may write its own files, but it reaches the control only through openPlcReader
+  // Each file of apps/server/scripts gets a check. A new script fails here until it is classified.
   const scripts = 'apps/server/scripts';
-  const recorderSources = (readdirSync(join(ROOT, scripts), { recursive: true }) as string[]).filter(isRecorderSource);
+  const scriptFiles = (readdirSync(join(ROOT, scripts), { recursive: true }) as string[])
+    .filter(file => statSync(join(ROOT, scripts, file)).isFile()).sort();
 
-  it('finds the scripts of the PLC recorder', () => {
-    expect(recorderSources).toEqual(expect.arrayContaining([
-      'heidenhain-plc-record.ts', 'heidenhain-plc-diff.ts', 'heidenhain-plc/recorder.ts', 'heidenhain-plc/diff.ts',
-    ]));
+  it('classifies each script: the PLC recorder, the probe, a test, or not code', () => {
+    expect(scriptFiles.filter(file => scriptKind(file) === 'unclassified')).toEqual([]);
+    expect(scriptFiles.filter(file => scriptKind(file) === 'recorder')).toEqual([
+      'heidenhain-plc-diff.ts', 'heidenhain-plc-record.ts', 'heidenhain-plc/diff.ts', 'heidenhain-plc/recorder.ts',
+    ]);
+    expect(scriptFiles.filter(file => scriptKind(file) === 'probe')).toEqual([PROBE_FILE]);
   });
 
-  it.each(recorderSources)('%s opens no connection and starts no process itself, and writes to no stream', file => {
+  // The PLC recorder may write its own files, but it reaches the control only through openPlcReader
+  it.each(scriptFiles.filter(file => scriptKind(file) === 'recorder'))('%s opens no connection and starts no process itself, and writes to no stream', file => {
     expect(recorderViolations(file, read(`${scripts}/${file}`))).toEqual([]);
+  });
+
+  it('lets the PLC recorder import from src only openPlcReader and the survey table', () => {
+    // To add a value here, make sure that it cannot send a telegram, and say why in the pull request
+    expect(RECORDER_SRC_IMPORTS).toEqual({ lsv2PlcReader: ['openPlcReader'], plcSurveyReads: ['PLC_SURVEY_READS', 'surveyChunks'] });
+  });
+
+  // The probe has its own encoder: it also reads R_CI, which the encoder of Chatter does not take
+  const probe = read(`${scripts}/${PROBE_FILE}`);
+
+  it('lets the probe send only reads, with its own encoder, and write only in request()', () => {
+    expect(probeViolations(probe)).toEqual([]);
+    expect(constantIn(probe, 'ALLOWED_COMMANDS')).toBe("new Set(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_CI', 'R_RI', 'R_MB'])");
+    expect(loginNamesIn(probe)).toEqual(['INSPECT', 'DNC', 'PLCDEBUG']);
+    // C_CC only sets the telegram size
+    expect(constantIn(probe, 'ALLOWED_SYSTEM_COMMANDS')).toBe('new Set<number>(SET_BUFFER.map(b => b.code))');
+    expect(constantIn(probe, 'SET_BUFFER')?.replace(/\s+/g, ' ')).toBe(
+      '[ { size: 4096, code: 7 }, { size: 3072, code: 6 }, { size: 2048, code: 5 }, { size: 1024, code: 3 }, { size: 512, code: 4 }, ] as const',
+    );
+  });
+
+  // Only the recorder takes the wide survey table, in each file of the server, not only in the connector folder
+  const server = 'apps/server';
+  const serverSources = ['src', 'scripts'].flatMap(folder =>
+    (readdirSync(join(ROOT, server, folder), { recursive: true }) as string[]).filter(isConnectorSource).map(file => `${folder}/${file}`));
+
+  it('finds the source files of the server', () => {
+    expect(serverSources).toEqual(expect.arrayContaining(['src/index.ts', 'src/machines/heidenhain/plcReads.ts', 'scripts/heidenhain-plc/recorder.ts']));
+  });
+
+  it('lets only the recorder import the survey table, and only plcReads.ts and plcSurveyReads.ts make a PLC read table', () => {
+    expect(serverSources.flatMap(file => plcTableViolations(file, read(`${server}/${file}`)).map(violation => `${file}:${violation.line} ${violation.rule}`)))
+      .toEqual([]);
   });
 
   it('lets the SSH tunnel only connect, forward the LSV2 port and close', () => {

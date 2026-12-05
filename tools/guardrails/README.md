@@ -31,14 +31,26 @@ Tests that keep the guardrails in [AGENTS.md](../../AGENTS.md#guardrails):
   - an import of `net` or `ssh2` outside `lsv2Transport.ts` (which opens the LSV2 socket and the SSH tunnel) and `testSupport.ts` (the fake controls). `lsv2Transport.ts` may use only `Client` and `utils` of ssh2, and `testSupport.ts` only `Server` and `utils`.
   - a call on the ssh2 `Client` that is not in `SSH_CLIENT_METHODS` (today `connect`, `forwardOut`, `on`, `end` and `destroy`), and each use of the client that the check cannot follow (an alias, `client['x']`, the client as an argument). So the tunnel runs no command (`exec`, `shell`, `subsys`) and moves no file (`sftp`).
   - a `.write(`, `.writev(`, `.pipe(` or `.end(` with bytes, except `socket.write(telegram)` in `lsv2Client.ts`, where `telegram` is only `const telegram = encodeRequest(...)` and `encodeRequest` comes from `./lsv2Protocol.js`, and except in `testSupport.ts`.
+  - a stream write method that the check cannot follow: `x['write']` (also `writev`, `end` and `pipe`), `x.write.bind(`, `.call(` or `.apply(`, and `Reflect.apply(x.write, ...)`. `testSupport.ts` may do this.
   - `encodeAnswer` (it can build any `S_` or `T_` telegram) outside `testSupport.ts`, and an import of `testSupport` in a source file of Chatter.
   - an import of `plcSurveyReads` (the wide survey table `PLC_SURVEY_READS` of the PLC recorder), in each source file of the folder. A type import is allowed. So the connector reads only `PLC_READS`.
   - `plcReadTable` outside `plcReads.ts` and `plcSurveyReads.ts`. The encoder takes only a table that `plcReadTable` made, so no other table of PLC addresses can exist.
 
-  The check also reads the scripts of the read-only PLC recorder in `apps/server/scripts` (`heidenhain-plc-*.ts` and `heidenhain-plc/*.ts`, but not their tests). They may write their own files (`fs`). The check finds:
-  - an import of `ssh2`, `net`, `child_process`, `tls`, `dgram`, `http`, `https`, `http2`, `worker_threads`, `cluster` or `module`, in each form, and an import with a computed name. So the recorder opens no connection and starts no process itself.
-  - an import of `lsv2Transport` that is not a type import. The recorder reaches the control only through `openPlcReader`, so the encoder of Chatter refuses each command that is not a read.
-  - a `.write(`, `.writev(`, `.pipe(` or `.end(` with bytes, a write-type LSV2 command, `encodeAnswer`, an import of `testSupport`, and `plcReadTable`.
+  The last two rules also apply to each source file of `apps/server/src` and `apps/server/scripts` (not the tests). Only the PLC recorder imports `plcSurveyReads`, and only `src/machines/heidenhain/plcReads.ts` and `plcSurveyReads.ts` call `plcReadTable`.
+
+  Each file in `apps/server/scripts` gets a check. A file of code that is not a test must be a file of the PLC recorder or the probe. A new script fails the check until somebody gives it a rule.
+
+  The check reads the scripts of the read-only PLC recorder in `apps/server/scripts` (`heidenhain-plc-*.ts` and `heidenhain-plc/*.ts`, but not their tests). They may write their own files (`fs`). The check finds:
+  - an import of `ssh2`, `net`, `child_process`, `tls`, `dgram`, `http`, `https`, `http2`, `worker_threads`, `cluster`, `module` or `stream`, in each form, and an import with a computed name. So the recorder opens no connection and starts no process itself.
+  - an import of `lsv2Transport` that is not a type import, and the names `openLsv2Stream`, `openSshTunnel` and `openTcpStream`.
+  - a value from `apps/server/src` other than `openPlcReader` (`lsv2PlcReader`), `PLC_SURVEY_READS` and `surveyChunks` (`plcSurveyReads`). Type imports are allowed. So the recorder reaches the control only through `openPlcReader`, and the encoder of Chatter refuses each command that is not a read.
+  - a `.write(`, `.writev(`, `.pipe(` or `.end(` with bytes, also by a text key or with `bind`, `call`, `apply` or `Reflect.apply`, a write-type LSV2 command, `encodeAnswer`, an import of `testSupport`, and `plcReadTable`.
+
+  The probe (`apps/server/scripts/heidenhain-probe.ts`) has its own encoder, because it also reads `R_CI`, and the encoder of Chatter does not take `R_CI`. We kept the encoder of the probe and pinned it with a check, because that change is smaller than a change of the encoder of Chatter. The check finds:
+  - a command in `ALLOWED_COMMANDS` that is not `A_LG`, `A_LO`, `C_CC` or a read (`R_xx`), and a list that is not plain texts. The test pins the list: `A_LG`, `A_LO`, `C_CC`, `R_VR`, `R_PR`, `R_CI`, `R_RI` and `R_MB`. `C_CC` sets only the telegram size (`SET_BUFFER`).
+  - a login in `LOGIN` other than `INSPECT`, `DNC` and `PLCDEBUG`.
+  - a write to a stream other than `socket.write(telegram)` in `request()`, whose first line refuses each command that is not in `ALLOWED_COMMANDS`, and each write method that the check cannot follow.
+  - a write-type LSV2 command, an import of `ssh2`, `net` or another module that opens a connection, and an import of `testSupport`. The probe opens its stream through `lsv2Transport`.
 
   `READ_ONLY_COMMANDS` in `lsv2Protocol.ts` is exactly `A_LG`, `A_LO`, `C_CC`, `R_VR`, `R_PR`, `R_RI` and `R_MB`, and `ALLOWED_COMMANDS` is made only from it. `LOGIN` holds exactly `INSPECT`, `DNC` and `PLCDEBUG`, and `ALLOWED_LOGINS` is made only from it.
 

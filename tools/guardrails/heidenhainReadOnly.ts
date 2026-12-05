@@ -8,6 +8,8 @@
 // - the wide PLC survey table (plcSurveyReads.ts) in no file of the connector, and no other PLC read table.
 // recorderViolations checks the read-only PLC recorder in apps/server/scripts: it may write its own files, but it
 // opens no connection and starts no process itself. It reads the control only through openPlcReader.
+// probeViolations checks heidenhain-probe.ts, which has its own read-only encoder. plcTableViolations checks each file
+// of apps/server: only the recorder imports the survey table, and only plcReads.ts and plcSurveyReads.ts make a table.
 import ts from 'typescript';
 
 export interface ReadOnlyViolation {
@@ -62,6 +64,24 @@ export const SSH_CLIENT_METHODS: Readonly<Record<string, readonly string[] | nul
 /** Stream methods that send bytes. `end()` with no argument only closes. */
 const WRITE_METHODS = new Set(['write', 'writev', 'end', 'pipe']);
 
+/**
+ * A stream write method that the check cannot follow: `x['write']`, `x.write.call(...)` (also bind and apply), or
+ * `Reflect.apply(x.write, ...)`. Gives the rule, or undefined.
+ */
+function hiddenWrite(node: ts.Node): string | undefined {
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression) && WRITE_METHODS.has(node.argumentExpression.text)) {
+    return `['${node.argumentExpression.text}'] of a stream write method`;
+  }
+  if (!ts.isPropertyAccessExpression(node) || !WRITE_METHODS.has(node.name.text)) return undefined;
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ['bind', 'call', 'apply'].includes(parent.name.text)) {
+    return `.${node.name.text}.${parent.name.text} of a stream write method`;
+  }
+  const isReflectApply = ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isPropertyAccessExpression(parent.expression)
+    && ts.isIdentifier(parent.expression.expression) && parent.expression.expression.text === 'Reflect' && parent.expression.name.text === 'apply';
+  return isReflectApply ? `Reflect.apply of .${node.name.text}` : undefined;
+}
+
 /** The lines of the file that could write to the control, its PLC or a file. `file` is the name in the folder. */
 export function readOnlyViolations(
   file: string,
@@ -76,6 +96,8 @@ export function readOnlyViolations(
     checkNames(node, name, report);
     checkImport(node, name, report, ssh2Exports);
     checkWrite(node, name, report);
+    const hidden = name === TEST_SUPPORT_FILE ? undefined : hiddenWrite(node);
+    if (hidden) report(node, hidden);
   });
   checkSsh2(source, name, ssh2Exports, sshClientMethods, report);
   return violations.sort((a, b) => a.line - b.line);
@@ -361,12 +383,43 @@ function importsEncodeRequest(source: ts.SourceFile): boolean {
   return imported && !declared;
 }
 
-/** The modules that open a connection or start a process: the PLC recorder imports none of them */
-const RECORDER_FORBIDDEN_MODULES = new Set([...FORBIDDEN_MODULES, 'net', 'ssh2'].filter(module => !module.startsWith('fs')));
+/** The modules that open a connection, start a process or make a raw stream: the PLC recorder and the probe import none */
+const RECORDER_FORBIDDEN_MODULES = new Set([
+  ...[...FORBIDDEN_MODULES].filter(module => !module.startsWith('fs')), 'net', 'ssh2', 'stream', 'stream/promises', 'stream/web',
+]);
+
+/**
+ * The values that the PLC recorder may import from apps/server/src, by module. Each other value fails the check, so
+ * the recorder reaches the control only through openPlcReader: no raw stream, no connection, no encoder.
+ * Type imports are allowed.
+ */
+export const RECORDER_SRC_IMPORTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  lsv2PlcReader: ['openPlcReader'],
+  plcSurveyReads: ['PLC_SURVEY_READS', 'surveyChunks'],
+});
+
+/** The functions of Chatter that open a raw LSV2 stream (TCP or SSH): the PLC recorder names none of them */
+const RAW_STREAM_NAMES = new Set(['openLsv2Stream', 'openSshTunnel', 'openTcpStream']);
+
+/** The probe of HEIDENHAIN controls in apps/server/scripts. It has its own encoder (probeViolations checks it). */
+export const PROBE_FILE = 'heidenhain-probe.ts';
 
 /** The scripts of the PLC recorder in apps/server/scripts, and their modules, but not their tests */
 export function isRecorderSource(file: string): boolean {
   return /^heidenhain-plc(-[a-z-]+|\/[A-Za-z]+)\.ts$/.test(file) && !/\.test\.ts$/.test(file);
+}
+
+export type ScriptKind = 'recorder' | 'probe' | 'test' | 'other' | 'unclassified';
+
+/**
+ * The check that each file of apps/server/scripts gets. A new script (code that is not a test) is 'unclassified',
+ * and the check fails until it is a recorder file, the probe, or gets its own rule.
+ */
+export function scriptKind(file: string): ScriptKind {
+  if (isRecorderSource(file)) return 'recorder';
+  if (file === PROBE_FILE) return 'probe';
+  if (/\.test\.[a-z]+$/.test(file)) return 'test';
+  return isConnectorSource(file) ? 'unclassified' : 'other';
 }
 
 /**
@@ -377,12 +430,113 @@ export function recorderViolations(file: string, text: string): ReadOnlyViolatio
   const { source, violations, report } = checker(file, text);
   visit(source, node => {
     checkNames(node, file, report);
+    checkScriptImport(node, report, 'the PLC recorder');
     const module = importedModule(node, report);
-    if (module !== undefined && RECORDER_FORBIDDEN_MODULES.has(module)) report(node, `import of ${module} in the PLC recorder`);
-    if (module !== undefined && isModule(module, 'testSupport')) report(node, 'import of testSupport');
     if (module !== undefined && isModule(module, 'lsv2Transport')) report(node, 'import of lsv2Transport in the PLC recorder: use openPlcReader');
+    else if (module !== undefined && /(^|\/)src\//.test(module)) checkSrcImport(node, module, report);
+    if (ts.isIdentifier(node) && RAW_STREAM_NAMES.has(node.text)) report(node, `${node.text} (a raw LSV2 stream) in the PLC recorder`);
     const method = streamWrite(node);
     if (method) report(node, `.${method}() to a stream in the PLC recorder`);
+    const hidden = hiddenWrite(node);
+    if (hidden) report(node, hidden);
+  });
+  return violations.sort((a, b) => a.line - b.line);
+}
+
+/** The imports that no script may have: the modules that open a connection, and the fake controls */
+function checkScriptImport(node: ts.Node, report: Report, what: string): void {
+  const specifier = moduleOf(node);
+  if (!specifier || !ts.isStringLiteralLike(specifier)) return;
+  if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return;
+  const module = specifier.text.replace(/^node:/, '');
+  if (RECORDER_FORBIDDEN_MODULES.has(module)) report(node, `import of ${module} in ${what}`);
+  if (isModule(module, 'testSupport')) report(node, 'import of testSupport');
+}
+
+/** A value import from apps/server/src: only the names of RECORDER_SRC_IMPORTS, each by its name */
+function checkSrcImport(node: ts.Node, module: string, report: Report): void {
+  const allowed = RECORDER_SRC_IMPORTS[module.split('/').at(-1)!.replace(/\.[a-z]+$/, '')] ?? [];
+  const clause = ts.isImportDeclaration(node) ? node.importClause : undefined;
+  const bindings = clause?.namedBindings;
+  if (!clause || clause.name || !bindings || !ts.isNamedImports(bindings)) {
+    report(node, `import of the whole module ${module} in the PLC recorder`);
+    return;
+  }
+  for (const element of bindings.elements) {
+    const name = (element.propertyName ?? element.name).text;
+    if (!element.isTypeOnly && !allowed.includes(name)) report(element, `import of ${name} from src in the PLC recorder`);
+  }
+}
+
+/**
+ * The lines of heidenhain-probe.ts that could write to the control. The probe has its own encoder, because it also
+ * sends R_CI, which the encoder of Chatter does not take. So the check pins its rules:
+ * - ALLOWED_COMMANDS is a list of texts, and each one is A_LG, A_LO, C_CC or a read (R_xx),
+ * - LOGIN holds only INSPECT, DNC and PLCDEBUG,
+ * - the one write to a stream is `socket.write(telegram)` in request(), whose first line checks ALLOWED_COMMANDS,
+ * - no write-type LSV2 command, no module that opens a connection: the probe uses lsv2Transport for its stream.
+ */
+export function probeViolations(text: string): ReadOnlyViolation[] {
+  const { source, violations, report } = checker(PROBE_FILE, text);
+  visit(source, node => {
+    checkNames(node, PROBE_FILE, report);
+    checkScriptImport(node, report, 'the probe');
+    const method = streamWrite(node);
+    if (method && !(method === 'write' && isProbeRequestWrite(node as ts.CallExpression))) {
+      report(node, `.${method}() to a stream: only socket.write(telegram) in request(), after the check of ALLOWED_COMMANDS`);
+    }
+    const hidden = hiddenWrite(node);
+    if (hidden) report(node, hidden);
+  });
+  const commands = initializerOf(text, 'ALLOWED_COMMANDS');
+  const list = commands && ts.isNewExpression(commands) && commands.arguments?.length === 1 ? commands.arguments[0] : undefined;
+  if (!list || !ts.isArrayLiteralExpression(list) || !list.elements.every(ts.isStringLiteralLike)) {
+    report(commands ?? source, 'ALLOWED_COMMANDS: only a list of texts');
+  } else {
+    for (const element of list.elements as ts.NodeArray<ts.StringLiteralLike>) {
+      if (!/^(A_LG|A_LO|C_CC|R_[A-Z]{2})$/.test(element.text)) report(element, `ALLOWED_COMMANDS: ${element.text} is not a read`);
+    }
+  }
+  for (const login of loginNamesIn(text)) {
+    if (!['INSPECT', 'DNC', 'PLCDEBUG'].includes(login)) report(initializerOf(text, 'LOGIN') ?? source, `LOGIN: ${login} is not INSPECT, DNC or PLCDEBUG`);
+  }
+  return violations.sort((a, b) => a.line - b.line);
+}
+
+/** `x.write(telegram)` in the method request(), whose first statement is `if (!ALLOWED_COMMANDS.has(command)) throw ...` */
+function isProbeRequestWrite(call: ts.CallExpression): boolean {
+  const [argument, ...rest] = call.arguments;
+  if (!argument || rest.length > 0 || !ts.isIdentifier(argument) || argument.text !== 'telegram') return false;
+  let method: ts.Node | undefined = call.parent;
+  while (method && !ts.isFunctionLike(method)) method = method.parent;
+  if (!method || !ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name) || method.name.text !== 'request') return false;
+  const first = method.body?.statements[0];
+  if (!first || !ts.isIfStatement(first) || !ts.isThrowStatement(first.thenStatement)) return false;
+  const test = first.expression;
+  if (!ts.isPrefixUnaryExpression(test) || test.operator !== ts.SyntaxKind.ExclamationToken || !ts.isCallExpression(test.operand)) return false;
+  const check = test.operand;
+  return check.expression.getText() === 'ALLOWED_COMMANDS.has' && check.arguments.length === 1 && check.arguments[0].getText() === 'command';
+}
+
+/** The files of apps/server that may import the survey table (as values): the PLC recorder */
+const SURVEY_TABLE_USERS = (file: string) => file.startsWith('scripts/') && isRecorderSource(file.slice('scripts/'.length));
+/** The files of apps/server that may call plcReadTable */
+const TABLE_PATHS = TABLE_FILES.map(file => `src/machines/heidenhain/${file}`);
+
+/**
+ * The PLC read tables in each source file of apps/server (`file` is the path in apps/server, for example
+ * src/index.ts): only the recorder imports the survey table, and only TABLE_FILES call plcReadTable.
+ */
+export function plcTableViolations(file: string, text: string): ReadOnlyViolation[] {
+  const { source, violations, report } = checker(file, text);
+  visit(source, node => {
+    if (ts.isIdentifier(node) && node.text === 'plcReadTable' && !TABLE_PATHS.includes(file)) {
+      report(node, `plcReadTable outside ${TABLE_FILES.join(' and ')}`);
+    }
+    const specifier = moduleOf(node);
+    if (!specifier || !ts.isStringLiteralLike(specifier) || !isModule(specifier.text, 'plcSurveyReads')) return;
+    if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return;
+    if (!SURVEY_TABLE_USERS(file)) report(node, 'import of plcSurveyReads outside the PLC recorder');
   });
   return violations.sort((a, b) => a.line - b.line);
 }

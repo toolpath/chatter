@@ -3,10 +3,13 @@ import {
   constantIn,
   isConnectorSource,
   loginNamesIn,
+  plcTableViolations,
+  probeViolations,
   readOnlyCommandsIn,
   isRecorderSource,
   readOnlyViolations,
   recorderViolations,
+  scriptKind,
   SSH_CLIENT_METHODS,
 } from './heidenhainReadOnly';
 
@@ -194,6 +197,18 @@ describe('readOnlyViolations', () => {
         .toEqual(['.write() to a stream: only socket.write(telegram) of encodeRequest in lsv2Client.ts']);
     });
 
+    it('finds a write method that the check cannot follow: by a text key, or with bind, call or apply', () => {
+      for (const method of ['write', 'writev', 'end', 'pipe']) {
+        expect(rules(`socket['${method}'](telegram);`), method).toEqual([`['${method}'] of a stream write method`]);
+        expect(rules(`const send = socket[\`${method}\`];`), method).toEqual([`['${method}'] of a stream write method`]);
+        for (const how of ['bind', 'call', 'apply']) {
+          expect(rules(`socket.${method}.${how}(socket, telegram);`), `${method}.${how}`).toEqual([`.${method}.${how} of a stream write method`]);
+        }
+        expect(rules(`Reflect.apply(socket.${method}, socket, [telegram]);`), method).toEqual([`Reflect.apply of .${method}`]);
+      }
+      expect(rules("socket['write'](reply); socket.write.call(socket, reply);", 'testSupport.ts')).toEqual([]);
+    });
+
     it('allows end() with no bytes, the Buffer write methods, and the writes of the fake controls', () => {
       expect(rules('socket.end(); buffer.writeUInt32BE(1, 0); buffer.writeUInt8(1, 4);')).toEqual([]);
       expect(rules('socket.write(reply); stream.end(reply);', 'testSupport.ts')).toEqual([]);
@@ -267,20 +282,163 @@ createInterface({ input: process.stdin }).on('line', mark).close();
 
   it('finds a value import of the transport: the recorder opens its connection only through openPlcReader', () => {
     expect(recorder("import { openSshTunnel } from '../src/machines/heidenhain/lsv2Transport.js';"))
-      .toEqual(['import of lsv2Transport in the PLC recorder: use openPlcReader']);
+      .toEqual(['import of lsv2Transport in the PLC recorder: use openPlcReader', 'openSshTunnel (a raw LSV2 stream) in the PLC recorder']);
   });
 
   it('finds a write to a stream, a write-type LSV2 command, the fake controls and a new read table', () => {
     expect(recorder('socket.write(bytes);')).toEqual(['.write() to a stream in the PLC recorder']);
     expect(recorder('stream.end(bytes); source.pipe(target);')).toEqual(['.end() to a stream in the PLC recorder', '.pipe() to a stream in the PLC recorder']);
     expect(recorder("request('C_MB', payload);")).toEqual(['write-type LSV2 command']);
-    expect(recorder("import { onlyReads } from '../src/machines/heidenhain/testSupport.js';")).toEqual(['import of testSupport']);
+    expect(recorder("import { onlyReads } from '../src/machines/heidenhain/testSupport.js';"))
+      .toEqual(['import of testSupport', 'import of onlyReads from src in the PLC recorder']);
     expect(recorder('encodeAnswer(x);')).toEqual(['encodeAnswer outside testSupport.ts']);
     expect(recorder("plcReadTable('ALL', [])")).toEqual(['plcReadTable outside plcReads.ts and plcSurveyReads.ts']);
   });
 
+  it('finds a write method that the check cannot follow: by a text key, or with bind, call or apply', () => {
+    expect(recorder("socket['write'](bytes);")).toEqual(["['write'] of a stream write method"]);
+    expect(recorder("const close = stream['end'];")).toEqual(["['end'] of a stream write method"]);
+    expect(recorder('socket.writev.bind(socket); source.pipe.apply(source, [target]); stream.end.call(stream, bytes);'))
+      .toEqual(['.writev.bind of a stream write method', '.pipe.apply of a stream write method', '.end.call of a stream write method']);
+    expect(recorder('Reflect.apply(socket.write, socket, [bytes]);')).toEqual(['Reflect.apply of .write']);
+  });
+
   it('allows a close with no bytes', () => {
     expect(recorder('keyboard.close(); stream.end();')).toEqual([]);
+  });
+
+  describe('the imports from apps/server/src', () => {
+    it('allows only openPlcReader, the survey table, surveyChunks, and type imports', () => {
+      expect(recorder(`import { openPlcReader, type Lsv2PlcReader } from '../src/machines/heidenhain/lsv2PlcReader.js';
+import { PLC_SURVEY_READS, surveyChunks } from '../../src/machines/heidenhain/plcSurveyReads.js';
+import type { Lsv2Connection } from '../src/machines/heidenhain/lsv2Client.js';
+import type { SshTunnelOptions } from '../src/machines/heidenhain/lsv2Transport.js';
+import { diffOf } from './heidenhain-plc/diff.js';`)).toEqual([]);
+    });
+
+    it('finds each other value from src: the raw stream, the connection, the encoder', () => {
+      expect(recorder("import { openLsv2Stream } from '../src/machines/heidenhain/lsv2Client.js';"))
+        .toEqual(['import of openLsv2Stream from src in the PLC recorder', 'openLsv2Stream (a raw LSV2 stream) in the PLC recorder']);
+      expect(recorder("import { Lsv2Connection } from '../src/machines/heidenhain/lsv2Client.js';"))
+        .toEqual(['import of Lsv2Connection from src in the PLC recorder']);
+      expect(recorder("import { encodeRequest } from '../../src/machines/heidenhain/lsv2Protocol.js';"))
+        .toEqual(['import of encodeRequest from src in the PLC recorder']);
+      expect(recorder("import { openPlcReader, Lsv2PlcReader } from '../src/machines/heidenhain/lsv2PlcReader.js';"))
+        .toEqual(['import of Lsv2PlcReader from src in the PLC recorder']);
+      expect(recorder("import reader from '../src/machines/heidenhain/lsv2PlcReader.js';"))
+        .toEqual(['import of the whole module ../src/machines/heidenhain/lsv2PlcReader.js in the PLC recorder']);
+      expect(recorder("import * as reader from '../src/machines/heidenhain/lsv2PlcReader.js';"))
+        .toEqual(['import of the whole module ../src/machines/heidenhain/lsv2PlcReader.js in the PLC recorder']);
+      expect(recorder("export { openPlcReader } from '../src/machines/heidenhain/lsv2PlcReader.js';"))
+        .toEqual(['import of the whole module ../src/machines/heidenhain/lsv2PlcReader.js in the PLC recorder']);
+      expect(recorder("const client = await import('../src/machines/heidenhain/lsv2Client.js');"))
+        .toEqual(['import of the whole module ../src/machines/heidenhain/lsv2Client.js in the PLC recorder']);
+    });
+
+    it('finds the names of a raw stream, and the stream modules', () => {
+      expect(recorder('openSshTunnel(host); openTcpStream(host); openLsv2Stream(options);')).toEqual([
+        'openSshTunnel (a raw LSV2 stream) in the PLC recorder',
+        'openTcpStream (a raw LSV2 stream) in the PLC recorder',
+        'openLsv2Stream (a raw LSV2 stream) in the PLC recorder',
+      ]);
+      expect(recorder("import { Duplex } from 'stream';")).toEqual(['import of stream in the PLC recorder']);
+      expect(recorder("import type { Duplex } from 'node:stream';")).toEqual([]);
+    });
+  });
+});
+
+describe('probeViolations', () => {
+  const probe = (text: string) => probeViolations(text).map(violation => violation.rule);
+
+  /** Like heidenhain-probe.ts: its own encoder, with a list of read commands, and one write in request() */
+  const PROBE = `
+import { readFileSync, writeFileSync } from 'fs';
+import type { Duplex } from 'stream';
+import { openSshTunnel, openTcpStream } from '../src/machines/heidenhain/lsv2Transport.js';
+const ALLOWED_COMMANDS = new Set(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_CI', 'R_RI', 'R_MB']);
+const LOGIN = { INSPECT: 'INSPECT', DNC: 'DNC', PLCDEBUG: 'PLCDEBUG' } as const;
+class Lsv2Connection {
+  async request(command: string, payload: Buffer) {
+    if (!ALLOWED_COMMANDS.has(command)) throw new Error('refused');
+    const telegram = Buffer.concat([u32(payload.length), Buffer.from(command, 'latin1'), payload]);
+    this.socket.write(telegram);
+  }
+}
+writeFileSync(out, JSON.stringify(results));
+`;
+
+  it('allows the probe: its own read-only encoder, the transport, and its JSON file', () => {
+    expect(probe(PROBE)).toEqual([]);
+  });
+
+  it('finds a command that is not a read in ALLOWED_COMMANDS, and a list that the check cannot read', () => {
+    expect(probe(PROBE.replace("'R_MB']", "'R_MB', 'C_FL']"))).toEqual(['write-type LSV2 command', 'ALLOWED_COMMANDS: C_FL is not a read']);
+    expect(probe(PROBE.replace("'R_MB']", "'W_MB']"))).toEqual(['ALLOWED_COMMANDS: W_MB is not a read']);
+    expect(probe(PROBE.replace("new Set(['A_LG',", "new Set([...MORE, 'A_LG',"))).toEqual(['ALLOWED_COMMANDS: only a list of texts']);
+    expect(probe(PROBE.replace("const ALLOWED_COMMANDS = new Set([", 'const ALLOWED_COMMANDS = make(['))).toEqual(['ALLOWED_COMMANDS: only a list of texts']);
+    expect(probe(PROBE.replace(/const ALLOWED_COMMANDS.*\n/, ''))).toEqual(['ALLOWED_COMMANDS: only a list of texts']);
+  });
+
+  it('finds a login that is not INSPECT, DNC or PLCDEBUG', () => {
+    expect(probe(PROBE.replace("PLCDEBUG: 'PLCDEBUG'", "OEM: 'OEM'"))).toEqual(['LOGIN: OEM is not INSPECT, DNC or PLCDEBUG']);
+    expect(probe(PROBE.replace("PLCDEBUG: 'PLCDEBUG'", 'PLCDEBUG: name'))).toEqual(['LOGIN: ? is not INSPECT, DNC or PLCDEBUG']);
+  });
+
+  it('finds a write to a stream other than the one in request(), after the check of ALLOWED_COMMANDS', () => {
+    const write = '.write() to a stream: only socket.write(telegram) in request(), after the check of ALLOWED_COMMANDS';
+    expect(probe(`${PROBE}\nsocket.write(bytes);`)).toEqual([write]);
+    expect(probe(PROBE.replace("    if (!ALLOWED_COMMANDS.has(command)) throw new Error('refused');\n", ''))).toEqual([write]);
+    expect(probe(PROBE.replace('async request(', 'async send('))).toEqual([write]);
+    expect(probe(PROBE.replace('this.socket.write(telegram)', 'this.socket.write(payload)'))).toEqual([write]);
+    expect(probe(PROBE.replace('this.socket.write(telegram)', 'this.socket.end(telegram)'))).toEqual([write.replace('.write()', '.end()')]);
+    expect(probe(`${PROBE}\nsocket['write'](bytes);`)).toEqual(["['write'] of a stream write method"]);
+  });
+
+  it('finds the modules that open a connection, and the fake controls', () => {
+    expect(probe(`import net from 'net';${PROBE}`)).toEqual(['import of net in the probe']);
+    expect(probe(`import { Client } from 'ssh2';${PROBE}`)).toEqual(['import of ssh2 in the probe']);
+    expect(probe(`import { tnc640 } from '../src/machines/heidenhain/testSupport.js';${PROBE}`)).toEqual(['import of testSupport']);
+  });
+});
+
+describe('plcTableViolations', () => {
+  const tables = (file: string, text: string) => plcTableViolations(file, text).map(violation => violation.rule);
+  const SURVEY = "import { PLC_SURVEY_READS } from '../src/machines/heidenhain/plcSurveyReads.js';";
+  const TABLE = "import { plcReadTable } from './plcReads.js'; const T = plcReadTable('T', []);";
+
+  it('allows the survey table only in the recorder, in each file of apps/server', () => {
+    expect(tables('scripts/heidenhain-plc-record.ts', SURVEY)).toEqual([]);
+    expect(tables('scripts/heidenhain-plc/recorder.ts', SURVEY)).toEqual([]);
+    for (const file of ['src/index.ts', 'src/machines/fanuc/FanucConnector.ts', 'src/machines/heidenhain/lsv2PlcReader.ts', 'scripts/heidenhain-probe.ts', 'scripts/other.ts']) {
+      expect(tables(file, SURVEY), file).toEqual(['import of plcSurveyReads outside the PLC recorder']);
+      expect(tables(file, "export * from './plcSurveyReads.js';"), file).toEqual(['import of plcSurveyReads outside the PLC recorder']);
+    }
+    expect(tables('src/index.ts', "import type { SurveyChunk } from './plcSurveyReads.js';")).toEqual([]);
+  });
+
+  it('allows plcReadTable only in plcReads.ts and plcSurveyReads.ts of the connector', () => {
+    expect(tables('src/machines/heidenhain/plcReads.ts', TABLE)).toEqual([]);
+    expect(tables('src/machines/heidenhain/plcSurveyReads.ts', TABLE)).toEqual([]);
+    const outside = ['plcReadTable outside plcReads.ts and plcSurveyReads.ts', 'plcReadTable outside plcReads.ts and plcSurveyReads.ts'];
+    for (const file of ['src/plcReads.ts', 'src/machines/fanuc/plcReads.ts', 'src/api/machines.ts', 'scripts/heidenhain-plc/recorder.ts']) {
+      expect(tables(file, TABLE), file).toEqual(outside);
+    }
+  });
+});
+
+describe('scriptKind', () => {
+  it('classifies each file of apps/server/scripts', () => {
+    expect(['heidenhain-plc-record.ts', 'heidenhain-plc-diff.ts', 'heidenhain-plc/recorder.ts', 'heidenhain-plc/args.ts'].map(scriptKind))
+      .toEqual(['recorder', 'recorder', 'recorder', 'recorder']);
+    expect(scriptKind('heidenhain-probe.ts')).toBe('probe');
+    expect(['heidenhain-plc/recorder.test.ts', 'other.test.mjs'].map(scriptKind)).toEqual(['test', 'test']);
+    expect(['tsconfig.json', 'README.md', 'types.d.ts'].map(scriptKind)).toEqual(['other', 'other', 'other']);
+  });
+
+  it('gives no kind to a new script, so that the check fails until someone classifies it', () => {
+    for (const file of ['other.ts', 'heidenhain-plc/helper.js', 'heidenhain-plc/sub/x.ts', 'heidenhain-plc-x.mjs', 'run.cjs', 'heidenhain-probe.mts']) {
+      expect(scriptKind(file), file).toBe('unclassified');
+    }
   });
 });
 
