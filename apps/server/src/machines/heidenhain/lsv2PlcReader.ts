@@ -56,6 +56,11 @@ export class Lsv2PlcReader {
     return this.connection.isOpen;
   }
 
+  /** The only PLC memory that this reader may read: the table of its connection */
+  get plcReads(): PlcReadTable {
+    return this.connection.plcReads;
+  }
+
   get isPlcDebug(): boolean {
     return this.plcDebugStream !== null && this.plcDebugStream === this.connection.streamId;
   }

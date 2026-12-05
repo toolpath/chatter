@@ -100,7 +100,8 @@ async function main(): Promise<void> {
   console.log('The recorder only reads. It never writes to the control or to its PLC.');
 
   const recording = await PlcRecording.start({
-    openReader: () => openPlcReader({ host, port, timeoutMs, ssh }, undefined, PLC_SURVEY_READS),
+    // A new connection must show the SSH host key of the first one
+    openReader: hostKey => openPlcReader({ host, port, timeoutMs, ssh: ssh && { ...ssh, hostKey: hostKey ?? ssh.hostKey } }, undefined, PLC_SURVEY_READS),
     out: options.out,
     log: line => console.log(line),
   });

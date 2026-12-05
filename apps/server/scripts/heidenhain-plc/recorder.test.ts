@@ -1,9 +1,10 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openPlcReader } from '../../src/machines/heidenhain/lsv2PlcReader.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { openPlcReader, type Lsv2PlcReader } from '../../src/machines/heidenhain/lsv2PlcReader.js';
 import type { PlcLayout } from '../../src/machines/heidenhain/lsv2Protocol.js';
+import { SshTunnelError } from '../../src/machines/heidenhain/lsv2Transport.js';
 import { PLC_READS } from '../../src/machines/heidenhain/plcReads.js';
 import { PLC_SURVEY_READS } from '../../src/machines/heidenhain/plcSurveyReads.js';
 import {
@@ -12,13 +13,14 @@ import {
   HERMLE_PLC_LAYOUT,
   hermleSystemParameters,
   hermleTnc7,
+  ok,
   onlyReads,
   plcMemory,
   refuse,
   TestControl,
   type Lsv2Answer,
 } from '../../src/machines/heidenhain/testSupport.js';
-import { PlcRecording, readRecording, runRecording, type RecordingIndex } from './recorder.js';
+import { MAX_AUTH_FAILURES, PlcRecording, readRecording, RECONNECT_MAX_MS, runRecording, type RecordingIndex } from './recorder.js';
 
 /** A small layout, so that a sample takes few reads: it holds the candidates 7264 and 48356 */
 const LAYOUT: PlcLayout = { ...HERMLE_PLC_LAYOUT, word: { start: 7000, end: 7600 }, marker: { start: 48200, end: 48600 } };
@@ -48,16 +50,38 @@ describe('PlcRecording', () => {
   });
 
   afterEach(async () => {
+    vi.useRealTimers();
     await control.stop();
     rmSync(folder, { recursive: true, force: true });
   });
 
-  async function start(overrides: Parameters<typeof hermleTnc7>[1] = {}, answer?: Lsv2Answer): Promise<PlcRecording> {
+  /** Each call of openReader, with the host key that the recording gave */
+  let opened: (string | undefined)[];
+  /** When set, openReader fails with this error */
+  let openError: Error | null;
+  /** The SSH host key of each new reader, when set: the fake control has no SSH */
+  let hostKey: string | undefined;
+
+  async function start(
+    overrides: Parameters<typeof hermleTnc7>[1] = {},
+    answer?: Lsv2Answer,
+    { table = PLC_SURVEY_READS, key }: { table?: typeof PLC_SURVEY_READS; key?: string } = {},
+  ): Promise<PlcRecording> {
     control = new TestControl(answer ?? hermleTnc7(memory, { R_PR: () => hermleSystemParameters(LAYOUT), ...overrides }));
     control.splitAnswers = false;
     const port = await control.start();
+    opened = [];
+    openError = null;
+    hostKey = key;
     return PlcRecording.start({
-      openReader: () => openPlcReader({ host: '127.0.0.1', port, timeoutMs: 1000 }, undefined, PLC_SURVEY_READS),
+      openReader: async (pinned?: string): Promise<Lsv2PlcReader> => {
+        opened.push(pinned);
+        if (openError) throw openError;
+        const reader = await openPlcReader({ host: '127.0.0.1', port, timeoutMs: 1000 }, undefined, table);
+        const shown = hostKey;
+        if (shown) Object.defineProperty(reader, 'hostKey', { get: () => shown });
+        return reader;
+      },
       out,
       log: line => lines.push(line),
     });
@@ -202,14 +226,154 @@ describe('PlcRecording', () => {
     await recording.stop();
   });
 
-  it('stops when the PLC layout changes after a new connection', async () => {
+  it('stops when the PLC layout changes after a new connection, and closes the new connection', async () => {
     let layout = LAYOUT;
     const recording = await start({ R_PR: () => hermleSystemParameters(layout) });
     control.dropClients();
     await disconnected(recording);
     layout = { ...LAYOUT, word: { start: 7000, end: 7500 } };
     await expect(recording.sample()).rejects.toThrow('PLC memory layout changed');
+    await control.closed();
+    expect(control.commands().filter(command => command === 'A_LG PLCDEBUG\0')).toHaveLength(1);
     await recording.stop();
+  });
+
+  it('stops as a changed layout when the control refuses R_PR after a new connection', async () => {
+    let refused = false;
+    const recording = await start({ R_PR: () => (refused ? refuse(22) : hermleSystemParameters(LAYOUT)) });
+    control.dropClients();
+    await disconnected(recording);
+    refused = true;
+    await expect(recording.sample()).rejects.toThrow('PLC memory layout changed');
+    await control.closed();
+    await recording.stop();
+  });
+
+  it('writes a sample with no mode and no positions when the control refuses R_RI 23 and 22, and stays connected', async () => {
+    const recording = await start({ 'R_RI 23': () => refuse(22), 'R_RI 22': () => refuse(22) });
+    const line = await recording.sample();
+    expect(line).toMatchObject({ index: 0, mode: null, positions: null });
+    expect(recording.isConnected).toBe(true);
+    expect(readFileSync(join(out, '0000.bin')).length).toBe(SAMPLE_BYTES);
+    expect(jsonLines('samples.jsonl')[0]).toMatchObject({ mode: null, positions: null });
+    await recording.stop();
+  });
+
+  it('does not start with a reader of another PLC read table, and closes it', async () => {
+    await expect(start({}, undefined, { table: PLC_READS })).rejects.toThrow('PLC_SURVEY_READS');
+    await control.closed();
+    expect(control.received.map(telegram => telegram.command)).not.toContain('R_MB');
+  });
+
+  describe('a lost connection', () => {
+    const lose = async (recording: PlcRecording) => {
+      control.dropClients();
+      await disconnected(recording);
+    };
+    const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
+
+    it('tries again after 1 s, 2 s, 4 s ... up to 60 s, and logs once for the outage', async () => {
+      const recording = await start();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      await lose(recording);
+      openError = new Error('connect ECONNREFUSED');
+      await expect(recording.sample()).resolves.toBeNull();
+      const waits = [1000, 2000, 4000, 8000, 16000, 32000, RECONNECT_MAX_MS, RECONNECT_MAX_MS];
+      for (const wait of waits) {
+        const tries = opened.length;
+        later(wait - 1);
+        await expect(recording.sample()).resolves.toBeNull();
+        expect(opened.length, `before ${wait} ms`).toBe(tries);
+        later(1);
+        await expect(recording.sample()).resolves.toBeNull();
+        expect(opened.length, `at ${wait} ms`).toBe(tries + 1);
+      }
+      expect(lines.filter(line => line.includes('cannot connect'))).toHaveLength(1);
+      expect(lines.filter(line => line.includes('connection is lost'))).toHaveLength(1);
+
+      openError = null;
+      later(RECONNECT_MAX_MS);
+      await expect(recording.sample()).resolves.toMatchObject({ index: 0 });
+      expect(lines.filter(line => line.includes('connected again'))).toHaveLength(1);
+      // A new outage starts with a short wait again, and logs again
+      await lose(recording);
+      openError = new Error('connect ECONNREFUSED');
+      await recording.sample();
+      later(1000);
+      const tries = opened.length;
+      await recording.sample();
+      expect(opened.length).toBe(tries + 1);
+      expect(lines.filter(line => line.includes('connection is lost'))).toHaveLength(2);
+      await recording.stop();
+    });
+
+    it(`stops after ${MAX_AUTH_FAILURES} SSH login failures in a row`, async () => {
+      const recording = await start();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      await lose(recording);
+      openError = new SshTunnelError('auth', 'The control refused the SSH login.');
+      for (let attempt = 1; attempt < MAX_AUTH_FAILURES; attempt++) {
+        await expect(recording.sample()).resolves.toBeNull();
+        later(RECONNECT_MAX_MS);
+      }
+      await expect(recording.sample()).rejects.toThrow(`refused the login ${MAX_AUTH_FAILURES} times in a row`);
+      await recording.stop();
+    });
+
+    it('counts a refused PLCDEBUG login as a login failure, and a failure of another kind starts the count again', async () => {
+      let refusePlcDebug = false;
+      const recording = await start({ 'A_LG PLCDEBUG': () => (refusePlcDebug ? refuse(49) : ok()) });
+      vi.useFakeTimers({ toFake: ['Date'] });
+      await lose(recording);
+      refusePlcDebug = true;
+      for (let attempt = 1; attempt < MAX_AUTH_FAILURES; attempt++) {
+        await expect(recording.sample()).resolves.toBeNull();
+        later(RECONNECT_MAX_MS);
+      }
+      openError = new Error('connect ETIMEDOUT');
+      await expect(recording.sample()).resolves.toBeNull();
+      later(RECONNECT_MAX_MS);
+      openError = null;
+      for (let attempt = 1; attempt < MAX_AUTH_FAILURES; attempt++) {
+        await expect(recording.sample()).resolves.toBeNull();
+        later(RECONNECT_MAX_MS);
+      }
+      await expect(recording.sample()).rejects.toThrow('PLCDEBUG');
+      await control.closed();
+      await recording.stop();
+    });
+  });
+
+  describe('the SSH host key', () => {
+    it('gives the host key of the first connection to each new connection, and writes it in the index', async () => {
+      const recording = await start({}, undefined, { key: 'SHA256:first' });
+      expect(opened).toEqual([undefined]);
+      expect(index().sshHostKey).toBe('SHA256:first');
+      control.dropClients();
+      await disconnected(recording);
+      await expect(recording.sample()).resolves.toMatchObject({ index: 0 });
+      expect(opened).toEqual([undefined, 'SHA256:first']);
+      await recording.stop();
+    });
+
+    it('stops when a new connection shows another host key, and closes that connection', async () => {
+      const recording = await start({}, undefined, { key: 'SHA256:first' });
+      control.dropClients();
+      await disconnected(recording);
+      hostKey = 'SHA256:other';
+      await expect(recording.sample()).rejects.toThrow('The SSH host key of the control changed');
+      await control.closed();
+      await recording.stop();
+    });
+
+    it('stops when the tunnel refuses the new connection because the host key changed', async () => {
+      const recording = await start({}, undefined, { key: 'SHA256:first' });
+      control.dropClients();
+      await disconnected(recording);
+      openError = new SshTunnelError('hostKey', 'The SSH host key of the control changed: Chatter saved SHA256:first, the control shows SHA256:other.');
+      await expect(recording.sample()).rejects.toThrow('The recorder stops');
+      await recording.stop();
+    });
   });
 
   it('does not start when the control reports no PLC layout, and reads no PLC memory', async () => {
