@@ -9,13 +9,14 @@
  *   --between <start> <end>  the windows go from each mark <start> to the next mark <end> (default: hold resume)
  *   --window <a-b>           a window of samples, for example 113-130. Repeat for more. Replaces --between.
  *   --ignore <a-b>           samples that are not outside, for example a tool change. Repeat for more.
- *   --margin <n>             the samples next to a window that are not outside (default 1)
+ *   --margin <n>             the samples at each end of a window that are not inside, and the samples next to
+ *                            a window that are not outside (default 1). Give more when the marks come late.
  *   --track <name>           find the bytes and words whose value follows the marks "<name> <number>",
  *                            for example --track ovr for the marks "ovr 100", "ovr 50"
  *   --limit <n>              show at most n lines of each list (default 40)
  */
 import { argsOrExit, DIFF_USAGE, parseDiffArgs, type DiffArgs } from './heidenhain-plc/args.js';
-import { placeOf, splitSamples, trackCandidates, trackSegments, windowCandidates, windowsBetween, type SampleWindow } from './heidenhain-plc/diff.js';
+import { gapsOf, placeOf, splitSamples, trackCandidates, trackSegments, windowCandidates, windowsBetween, type SampleWindow } from './heidenhain-plc/diff.js';
 import { readRecording } from './heidenhain-plc/recorder.js';
 
 type Options = DiffArgs;
@@ -36,11 +37,11 @@ function main(): void {
   for (const name of options.track) showTrack(options, recording, name);
 }
 
-function showWindows(options: Options, { index, samples }: ReturnType<typeof readRecording>, windows: SampleWindow[]): void {
+function showWindows(options: Options, { index, samples, lines }: ReturnType<typeof readRecording>, windows: SampleWindow[]): void {
   const split = splitSamples(samples.length, windows, options.ignore, options.margin);
   console.log(`\nWindows: ${windows.map(windowText).join(', ')}. ${split.inside.length} samples inside, ${split.outside.length} outside `
     + `(margin ${options.margin}${options.ignore.length > 0 ? `, ignored ${options.ignore.map(windowText).join(', ')}` : ''}).`);
-  const found = windowCandidates(samples, split);
+  const found = windowCandidates(samples, split, gapsOf(index, lines));
   const bytes = found.filter(candidate => candidate.bit === undefined);
   const bits = found.filter(candidate => candidate.bit !== undefined);
   console.log(`\n${bytes.length} bytes have one value in each window and another value in each sample outside:`);
@@ -55,10 +56,10 @@ function showWindows(options: Options, { index, samples }: ReturnType<typeof rea
   }
 }
 
-function showTrack(options: Options, { index, samples, events }: ReturnType<typeof readRecording>, name: string): void {
+function showTrack(options: Options, { index, samples, events, lines }: ReturnType<typeof readRecording>, name: string): void {
   const segments = trackSegments(events, name, samples.length, options.margin);
   console.log(`\nMarks "${name} <number>": ${segments.map(segment => `${segment.label} (${windowText(segment)})`).join(', ') || 'none'}.`);
-  const found = trackCandidates(samples, segments);
+  const found = trackCandidates(samples, segments, { gaps: gapsOf(index, lines), ranges: index.ranges });
   console.log(`${found.length} bytes and words follow the number:`);
   for (const candidate of found.slice(0, options.limit)) {
     const place = placeOf(index, candidate.offset)!;

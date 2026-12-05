@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  gapsOf,
   parseWindow,
   placeOf,
   splitSamples,
@@ -9,7 +10,7 @@ import {
   windowsBetween,
 } from './diff.js';
 import { HERMLE_PLC_LAYOUT } from '../../src/machines/heidenhain/testSupport.js';
-import type { EventLine, RecordingIndex } from './recorder.js';
+import type { EventLine, RecordingIndex, SampleLine } from './recorder.js';
 
 /** The ranges of a Hermle TNC7 survey: words 64..40064, markers 43062..58062 */
 const INDEX: Pick<RecordingIndex, 'ranges' | 'sampleBytes' | 'layout'> = {
@@ -85,15 +86,52 @@ describe('windowsBetween', () => {
 
 describe('splitSamples', () => {
   it('puts the samples of the windows inside, and the others outside, without the margin and the ignored samples', () => {
-    expect(splitSamples(12, [{ from: 3, to: 4 }], [{ from: 9, to: 10 }], 1)).toEqual({
-      inside: [3, 4],
-      outside: [0, 1, 6, 7, 8, 11],
+    // The margin takes samples away at both ends of a window: inside it, and next to it
+    expect(splitSamples(12, [{ from: 2, to: 6 }], [{ from: 9, to: 10 }], 1)).toEqual({
+      inside: [3, 4, 5],
+      outside: [0, 8, 11],
     });
-    expect(splitSamples(6, [{ from: 3, to: 4 }], [], 0).outside).toEqual([0, 1, 2, 5]);
+    expect(splitSamples(6, [{ from: 3, to: 4 }], [], 0)).toEqual({ inside: [3, 4], outside: [0, 1, 2, 5] });
+  });
+
+  it('keeps a short window out of both lists when the margin is bigger than the window', () => {
+    expect(splitSamples(8, [{ from: 3, to: 4 }], [], 1)).toEqual({ inside: [], outside: [0, 1, 6, 7] });
   });
 
   it('keeps only the samples that the recording has', () => {
     expect(splitSamples(4, [{ from: 2, to: 9 }], [], 0)).toEqual({ inside: [2, 3], outside: [0, 1] });
+  });
+});
+
+describe('late marks', () => {
+  // One byte: 0xFF in the feed hold (samples 20 to 30), 0x00 else. The operator marks each event after the button.
+  const samples = Array.from({ length: 50 }, (_, sample) => Buffer.from([sample >= 20 && sample <= 30 ? 0xff : 0x00]));
+  const found = (events: EventLine[], margin: number) =>
+    windowCandidates(samples, splitSamples(samples.length, windowsBetween(events, 'hold', 'resume', samples.length), [], margin));
+
+  it('finds the byte when the resume mark comes 2 samples late, with a margin of 2', () => {
+    const events = [event('hold', 20), event('resume', 33)];
+    expect(found(events, 0)).toEqual([]);
+    expect(found(events, 2)).toEqual([{ offset: 0, inside: 0xff, outside: [0x00] }]);
+  });
+
+  it('finds the byte when the hold mark comes 2 samples late, with a margin of 3', () => {
+    const events = [event('hold', 22), event('resume', 31)];
+    expect(found(events, 1)).toEqual([]);
+    expect(found(events, 3)).toEqual([{ offset: 0, inside: 0xff, outside: [0x00] }]);
+  });
+});
+
+describe('gapsOf', () => {
+  it('gives the bytes of each sample file that the control did not give, from the missing list of each sample', () => {
+    const lines: Pick<SampleLine, 'index' | 'missing'>[] = [
+      { index: 0 },
+      { index: 1, missing: [{ address: 7264, length: 255, got: 2 }, { address: 43062, length: 255, got: 0, error: 'refused' }] },
+    ];
+    expect(gapsOf(INDEX, lines)).toEqual([
+      { sample: 1, from: offsetOf(7264) + 2, to: offsetOf(7264) + 255 },
+      { sample: 1, from: offsetOf(43062), to: offsetOf(43062) + 255 },
+    ]);
   });
 });
 
@@ -142,6 +180,29 @@ describe('windowCandidates', () => {
     expect(windowCandidates(samples, { inside: [1, 2], outside: [] })).toEqual([]);
   });
 
+  it('finds bit 7', () => {
+    const samples = [0x01, 0x83, 0x02, 0xf0, 0x7f].map(value => Buffer.from([value]));
+    expect(windowCandidates(samples, { inside: [1, 3], outside: [0, 2, 4] })).toEqual([{ offset: 0, bit: 7, inside: 1, outside: [0] }]);
+  });
+
+  it('leaves out the bytes that the control did not give in a sample, and still finds the byte in the others', () => {
+    const { samples, events } = syntheticRecording();
+    const split = splitSamples(samples.length, windowsBetween(events, 'hold', 'resume', samples.length), [], 1);
+    // Sample 25 (in a feed hold) and sample 40 lost a read: their bytes are 0xEE there
+    const copy = samples.map(sample => Buffer.from(sample));
+    copy[25].fill(0xee, offsetOf(48300), offsetOf(48300) + 255);
+    copy[40].fill(0xee, offsetOf(53100), offsetOf(53100) + 100);
+    const gaps = [{ sample: 25, from: offsetOf(48300), to: offsetOf(48300) + 255 }, { sample: 40, from: offsetOf(53100), to: offsetOf(53100) + 100 }];
+    const addresses = (found: ReturnType<typeof windowCandidates>) =>
+      found.filter(candidate => candidate.bit === undefined).map(candidate => placeOf(INDEX, candidate.offset)!.address);
+    expect(addresses(windowCandidates(copy, split))).toEqual([7264, 7268, 53145, 53604]);
+    expect(addresses(windowCandidates(copy, split, gaps))).toEqual([7264, 7268, 48356, 53145, 53604]);
+    // The 0xEE of a lost read is not a value outside
+    const outside = (found: ReturnType<typeof windowCandidates>) => found.find(candidate => candidate.offset === offsetOf(53145))?.outside;
+    expect(outside(windowCandidates(copy, split))).toEqual([0x00, 0xee]);
+    expect(outside(windowCandidates(copy, split, gaps))).toEqual([0x00]);
+  });
+
   it('takes a byte only when it is the same in each window', () => {
     // 0x11 and 0x21 differ, but bit 0 is set in both windows and in no sample outside
     const samples = [0, 0x11, 0, 0x21, 0].map(value => Buffer.from([value]));
@@ -152,14 +213,15 @@ describe('windowCandidates', () => {
 });
 
 describe('trackSegments', () => {
-  it('makes a segment for each numeric label of the name, until the next mark', () => {
+  it('makes a segment for each numeric label of the name, until the next mark, without the margin at both ends of a mark', () => {
     const events = [event('ovr 100', 10), event('ovr 0', 20), event('hold', 25), event('ovr 50', 30), event('ovr 12.5', 40)];
     expect(trackSegments(events, 'ovr', 50, 1)).toEqual([
-      { label: 'ovr 100', value: 100, from: 11, to: 19 },
-      { label: 'ovr 0', value: 0, from: 21, to: 24 },
-      { label: 'ovr 50', value: 50, from: 31, to: 39 },
+      { label: 'ovr 100', value: 100, from: 11, to: 18 },
+      { label: 'ovr 0', value: 0, from: 21, to: 23 },
+      { label: 'ovr 50', value: 50, from: 31, to: 38 },
       { label: 'ovr 12.5', value: 12.5, from: 41, to: 49 },
     ]);
+    expect(trackSegments(events, 'ovr', 50, 0)[0]).toEqual({ label: 'ovr 100', value: 100, from: 10, to: 19 });
   });
 
   it('leaves out other labels, a label with no number, and an empty segment', () => {
@@ -196,5 +258,64 @@ describe('trackCandidates', () => {
   it('finds nothing with fewer than two label values', () => {
     const { samples } = overrideRecording();
     expect(trackCandidates(samples, [{ label: 'ovr 100', value: 100, from: 6, to: 14 }])).toEqual([]);
+  });
+
+  /** 3 segments of 5 samples: one value for each label, written by `write` in a sample of 16 bytes */
+  function tracked(labels: number[], write: (bytes: Buffer, label: number) => void) {
+    const segments = labels.map((value, step) => ({ label: `ovr ${value}`, value, from: step * 5, to: step * 5 + 4 }));
+    const samples = Array.from({ length: labels.length * 5 }, (_, sample) => {
+      const bytes = Buffer.alloc(16);
+      write(bytes, labels[Math.floor(sample / 5)]);
+      return bytes;
+    });
+    return { samples, segments };
+  }
+
+  it('finds a u16 little-endian word, and u32 words in both byte orders', () => {
+    const labels = [50, 100, 120];
+    const u16le = tracked(labels, (bytes, label) => bytes.writeUInt16LE(label * 100, 4));
+    expect(trackCandidates(u16le.samples, u16le.segments)).toContainEqual({ offset: 4, width: 2, endian: 'LE', scale: 100, values: { 50: 5000, 100: 10000, 120: 12000 } });
+    const u32be = tracked(labels, (bytes, label) => bytes.writeUInt32BE(label * 70000, 8));
+    expect(trackCandidates(u32be.samples, u32be.segments)).toContainEqual({ offset: 8, width: 4, endian: 'BE', scale: 70000, values: { 50: 3500000, 100: 7000000, 120: 8400000 } });
+    const u32le = tracked(labels, (bytes, label) => bytes.writeUInt32LE(label * 70000, 8));
+    expect(trackCandidates(u32le.samples, u32le.segments)).toContainEqual({ offset: 8, width: 4, endian: 'LE', scale: 70000, values: { 50: 3500000, 100: 7000000, 120: 12000 * 700 } });
+  });
+
+  const scaleAt = (labels: number[], values: number[]) => {
+    const { samples, segments } = tracked(labels, (bytes, label) => bytes.writeUInt16BE(values[labels.indexOf(label)], 0));
+    return trackCandidates(samples, segments).find(candidate => candidate.offset === 0 && candidate.width === 2);
+  };
+
+  it('gives a scale only when each value is the label × the scale, within ±1', () => {
+    expect(scaleAt([0, 50, 100], [0, 5000, 10000])?.scale).toBe(100);
+    expect(scaleAt([0, 50, 100], [1, 4999, 10000])?.scale).toBe(100);
+    // A value that goes up with the label, but is not in proportion: no scale
+    expect(scaleAt([0, 50, 100], [0, 6000, 10000])).toMatchObject({ values: { 0: 0, 50: 6000, 100: 10000 } });
+    expect(scaleAt([0, 50, 100], [0, 6000, 10000])?.scale).toBeUndefined();
+    expect(scaleAt([0, 50, 100], [0, 5002, 10000])?.scale).toBeUndefined();
+  });
+
+  it('gives no scale when the label 0 does not give 0', () => {
+    expect(scaleAt([0, 50, 100], [5, 5000, 10000])).toBeDefined();
+    expect(scaleAt([0, 50, 100], [5, 5000, 10000])?.scale).toBeUndefined();
+  });
+
+  it('leaves out a word that crosses the end of a range of the survey', () => {
+    const labels = [50, 100, 120];
+    const { samples, segments } = tracked(labels, (bytes, label) => bytes.writeUInt16BE(label * 100, 7));
+    const ranges = [{ offset: 0, length: 8 }, { offset: 8, length: 8 }];
+    expect(trackCandidates(samples, segments)).toContainEqual(expect.objectContaining({ offset: 7, width: 2 }));
+    const found = trackCandidates(samples, segments, { ranges });
+    expect(found.filter(candidate => candidate.offset + candidate.width > 8 && candidate.offset < 8)).toEqual([]);
+    expect(found).toContainEqual(expect.objectContaining({ offset: 7, width: 1 }));
+  });
+
+  it('leaves out the samples that miss the bytes of a word', () => {
+    const labels = [50, 100, 120];
+    const { samples, segments } = tracked(labels, (bytes, label) => bytes.writeUInt16BE(label * 100, 2));
+    samples[6].fill(0xee, 0, 4);
+    expect(trackCandidates(samples, segments).find(candidate => candidate.offset === 2 && candidate.width === 2)).toBeUndefined();
+    expect(trackCandidates(samples, segments, { gaps: [{ sample: 6, from: 0, to: 4 }] }))
+      .toContainEqual({ offset: 2, width: 2, endian: 'BE', scale: 100, values: { 50: 5000, 100: 10000, 120: 12000 } });
   });
 });
