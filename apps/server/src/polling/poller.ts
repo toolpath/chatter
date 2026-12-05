@@ -383,12 +383,10 @@ export class HardwarePoller extends EventEmitter {
     if (connector instanceof HeidenhainConnector) {
       // Trust on first use: the host key of the first SSH connection is saved, so a later change is refused
       connector.on(SSH_HOST_KEY_LEARNED, (hostKey: string) => {
-        this.repository.update('heidenhain', connector.id, { sshHostKey: hostKey });
-        log.info('Saved the SSH host key of the control', { machine: connector.id, hostKey });
+        if (this.saveSshHostKey(connector.id, hostKey)) log.info('Saved the SSH host key of the control', { machine: connector.id, hostKey });
       });
       connector.on(SSH_HOST_KEY_FORGOTTEN, () => {
-        this.repository.update('heidenhain', connector.id, { sshHostKey: '' });
-        log.info('Forgot the SSH host key of the control', { machine: connector.id });
+        if (this.saveSshHostKey(connector.id, '')) log.info('Forgot the SSH host key of the control', { machine: connector.id });
       });
     }
     this.registry.add(connector);
@@ -400,6 +398,20 @@ export class HardwarePoller extends EventEmitter {
       this.repository.setSiemensServerThumbprint(id, thumbprint);
     } catch (error) {
       log.error('Could not save the trusted OPC UA certificate', { machine: id, error });
+    }
+  }
+
+  /**
+   * A database that fails must not stop the connect, as for a Siemens certificate (saveServerThumbprint).
+   * Then the next start uses the host key that the database still has. Returns false when the save failed.
+   */
+  private saveSshHostKey(id: string, hostKey: string): boolean {
+    try {
+      this.repository.update('heidenhain', id, { sshHostKey: hostKey });
+      return true;
+    } catch (error) {
+      log.error('Could not save the SSH host key of the control', { machine: id, error });
+      return false;
     }
   }
 

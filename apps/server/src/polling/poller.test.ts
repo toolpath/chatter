@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi, type MockInstance } from 'vitest';
-import { SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
+import { SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
+import { captureLog } from '../logging/testSupport.js';
 import type { Database } from 'better-sqlite3';
 import { HardwarePoller } from './poller.js';
 import { Focas } from '../machines/fanuc/focas.js';
@@ -637,6 +638,24 @@ describe('HardwarePoller', () => {
       const machine = await poller.addHeidenhainMachine({ name: 'TNC 640', host: '192.168.1.80', sshTunnel: true, sshPassword: 'user' });
       poller.getConnector(machine.id)!.emit(SSH_HOST_KEY_LEARNED, 'SHA256:abc');
       expect(mockDb.prepare).toHaveBeenCalledWith('UPDATE heidenhain_machines SET ssh_host_key = ? WHERE id = ?');
+    });
+
+    it('logs an error and does not throw when the database cannot save or forget the host key', async () => {
+      const machine = await poller.addHeidenhainMachine({ name: 'TNC 640', host: '192.168.1.80', sshTunnel: true, sshPassword: 'user' });
+      const connector = poller.getConnector(machine.id)!;
+      mockDb.prepare.mockImplementation(() => {
+        throw new Error('disk full');
+      });
+      const log = captureLog();
+      try {
+        expect(() => connector.emit(SSH_HOST_KEY_LEARNED, 'SHA256:abc')).not.toThrow();
+        expect(() => connector.emit(SSH_HOST_KEY_FORGOTTEN)).not.toThrow();
+        const errors = log.lines.filter(line => line.level === 'error').map(line => line.text);
+        expect(errors).toHaveLength(2);
+        expect(errors.every(text => text.includes('Could not save the SSH host key of the control') && text.includes('disk full'))).toBe(true);
+      } finally {
+        log.restore();
+      }
     });
   });
 
