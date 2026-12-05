@@ -77,9 +77,12 @@ function hiddenWrite(node: ts.Node): string | undefined {
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ['bind', 'call', 'apply'].includes(parent.name.text)) {
     return `.${node.name.text}.${parent.name.text} of a stream write method`;
   }
-  const isReflectApply = ts.isCallExpression(parent) && parent.arguments[0] === node && ts.isPropertyAccessExpression(parent.expression)
-    && ts.isIdentifier(parent.expression.expression) && parent.expression.expression.text === 'Reflect' && parent.expression.name.text === 'apply';
-  return isReflectApply ? `Reflect.apply of .${node.name.text}` : undefined;
+  return isReflectApplyOf(parent, node) ? `Reflect.apply of .${node.name.text}` : undefined;
+}
+
+/** `Reflect.apply(method, ...)` */
+function isReflectApplyOf(call: ts.Node, method: ts.Node): boolean {
+  return ts.isCallExpression(call) && call.arguments[0] === method && call.expression.getText() === 'Reflect.apply';
 }
 
 /** The lines of the file that could write to the control, its PLC or a file. `file` is the name in the folder. */
@@ -488,6 +491,19 @@ export function probeViolations(text: string): ReadOnlyViolation[] {
     const hidden = hiddenWrite(node);
     if (hidden) report(node, hidden);
   });
+  checkProbeLists(text, source, report);
+  return violations.sort((a, b) => a.line - b.line);
+}
+
+/** ALLOWED_COMMANDS is a list of read commands, and LOGIN holds only the three logins */
+function checkProbeLists(text: string, source: ts.SourceFile, report: Report): void {
+  checkProbeCommands(text, source, report);
+  for (const login of loginNamesIn(text)) {
+    if (!['INSPECT', 'DNC', 'PLCDEBUG'].includes(login)) report(initializerOf(text, 'LOGIN') ?? source, `LOGIN: ${login} is not INSPECT, DNC or PLCDEBUG`);
+  }
+}
+
+function checkProbeCommands(text: string, source: ts.SourceFile, report: Report): void {
   const commands = initializerOf(text, 'ALLOWED_COMMANDS');
   const list = commands && ts.isNewExpression(commands) && commands.arguments?.length === 1 ? commands.arguments[0] : undefined;
   if (!list || !ts.isArrayLiteralExpression(list) || !list.elements.every(ts.isStringLiteralLike)) {
@@ -497,10 +513,6 @@ export function probeViolations(text: string): ReadOnlyViolation[] {
       if (!/^(A_LG|A_LO|C_CC|R_[A-Z]{2})$/.test(element.text)) report(element, `ALLOWED_COMMANDS: ${element.text} is not a read`);
     }
   }
-  for (const login of loginNamesIn(text)) {
-    if (!['INSPECT', 'DNC', 'PLCDEBUG'].includes(login)) report(initializerOf(text, 'LOGIN') ?? source, `LOGIN: ${login} is not INSPECT, DNC or PLCDEBUG`);
-  }
-  return violations.sort((a, b) => a.line - b.line);
 }
 
 /** `x.write(telegram)` in the method request(), whose first statement is `if (!ALLOWED_COMMANDS.has(command)) throw ...` */
@@ -509,13 +521,14 @@ function isProbeRequestWrite(call: ts.CallExpression): boolean {
   if (!argument || rest.length > 0 || !ts.isIdentifier(argument) || argument.text !== 'telegram') return false;
   let method: ts.Node | undefined = call.parent;
   while (method && !ts.isFunctionLike(method)) method = method.parent;
-  if (!method || !ts.isMethodDeclaration(method) || !ts.isIdentifier(method.name) || method.name.text !== 'request') return false;
-  const first = method.body?.statements[0];
-  if (!first || !ts.isIfStatement(first) || !ts.isThrowStatement(first.thenStatement)) return false;
-  const test = first.expression;
-  if (!ts.isPrefixUnaryExpression(test) || test.operator !== ts.SyntaxKind.ExclamationToken || !ts.isCallExpression(test.operand)) return false;
-  const check = test.operand;
-  return check.expression.getText() === 'ALLOWED_COMMANDS.has' && check.arguments.length === 1 && check.arguments[0].getText() === 'command';
+  const isRequest = method !== undefined && ts.isMethodDeclaration(method) && method.name.getText() === 'request';
+  return isRequest && refusesOtherCommands((method as ts.MethodDeclaration).body?.statements[0]);
+}
+
+/** `if (!ALLOWED_COMMANDS.has(command)) throw ...` */
+function refusesOtherCommands(statement: ts.Statement | undefined): boolean {
+  if (!statement || !ts.isIfStatement(statement) || !ts.isThrowStatement(statement.thenStatement)) return false;
+  return statement.expression.getText() === '!ALLOWED_COMMANDS.has(command)';
 }
 
 /** The files of apps/server that may import the survey table (as values): the PLC recorder */

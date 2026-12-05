@@ -263,6 +263,26 @@ function inOneRange(ranges: TrackOptions['ranges'], offset: number, width: numbe
   return ranges.some(range => offset >= range.offset && offset + width <= range.offset + range.length);
 }
 
+/** The candidate of one encoding at one offset, or undefined */
+function trackedAt(
+  samples: Buffer[],
+  segments: TrackSegment[],
+  offset: number,
+  encoding: (typeof ENCODINGS)[number],
+  skip: Set<number>,
+): TrackCandidate | undefined {
+  const values = valuesByLabel(samples, segments, bytes => encoding.read(bytes, offset), skip);
+  if (!values || !follows(values)) return undefined;
+  const scale = scaleOf(values);
+  return {
+    offset,
+    width: encoding.width,
+    ...(encoding.endian ? { endian: encoding.endian } : {}),
+    ...(scale !== undefined ? { scale } : {}),
+    values: Object.fromEntries(values),
+  };
+}
+
 /**
  * The bytes and words (u8, u16 and u32, both byte orders) that have one value in each segment, and whose values
  * go up or down with the label values. The ones with a scale (value = label × scale) come first.
@@ -274,17 +294,8 @@ export function trackCandidates(samples: Buffer[], segments: TrackSegment[], { g
   for (let offset = 0; offset < length; offset++) {
     for (const encoding of ENCODINGS) {
       if (offset + encoding.width > length || !inOneRange(ranges, offset, encoding.width)) continue;
-      const skip = samplesWithGap(gaps, offset, encoding.width);
-      const values = valuesByLabel(samples, segments, bytes => encoding.read(bytes, offset), skip);
-      if (!values || !follows(values)) continue;
-      const scale = scaleOf(values);
-      found.push({
-        offset,
-        width: encoding.width,
-        ...(encoding.endian ? { endian: encoding.endian } : {}),
-        ...(scale !== undefined ? { scale } : {}),
-        values: Object.fromEntries(values),
-      });
+      const tracked = trackedAt(samples, segments, offset, encoding, samplesWithGap(gaps, offset, encoding.width));
+      if (tracked) found.push(tracked);
     }
   }
   return found.sort((a, b) => Number(b.scale !== undefined) - Number(a.scale !== undefined) || a.offset - b.offset);

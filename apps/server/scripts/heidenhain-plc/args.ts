@@ -91,43 +91,73 @@ export interface RecordArgs {
  */
 export function parseRecordArgs(argv: string[], env: NodeJS.ProcessEnv = process.env, now = new Date(), home = homedir()): RecordArgs {
   const options = new Options(argv);
-  const args = { intervalMs: 1500, port: 19000, timeoutMs: 5000, out: undefined as string | undefined };
+  const args: RecordOptions = { intervalMs: 1500, port: 19000, timeoutMs: 5000, positional: [] };
   const ssh: Partial<SshTunnelOptions> = {};
   let useSsh = false;
-  const positional: string[] = [];
   for (let arg = options.next(); arg !== undefined; arg = options.next()) {
     if (isHelp(arg)) throw new UsageError('');
-    if (arg.startsWith('--ssh')) useSsh = true;
-    switch (arg) {
-      case '--out': args.out = options.value(arg); break;
-      case '--interval': args.intervalMs = seconds(options.value(arg)); break;
-      case '--port': args.port = options.port(arg); break;
-      case '--timeout': args.timeoutMs = options.integer(arg, 1, undefined, 'a whole number greater than 0'); break;
-      case '--ssh': break;
-      case '--ssh-key': ssh.privateKey = readFileSync(options.value(arg), 'utf8'); break;
-      case '--ssh-password':
-        throw new UsageError(`Do not give the SSH password on the command line: the shell keeps it, and other users can see it. Set ${SSH_PASSWORD_ENV}.`);
-      case '--ssh-passphrase': ssh.passphrase = options.value(arg); break;
-      case '--ssh-user': ssh.username = options.value(arg); break;
-      case '--ssh-port': ssh.port = options.port(arg); break;
-      case '--ssh-host-key': ssh.hostKey = options.value(arg); break;
-      default:
-        if (arg.startsWith('-')) throw new UsageError(`Unknown option ${arg}`);
-        positional.push(arg);
-    }
+    useSsh ||= arg.startsWith('--ssh');
+    if (arg.startsWith('--ssh')) sshOption(arg, options, ssh);
+    else recordOption(arg, options, args);
   }
-  const host = positional[0];
+  const { positional: [host], ...rest } = args;
   if (!host) throw new UsageError('Give the host (IP address) of the control');
   const password = env[SSH_PASSWORD_ENV];
-  const warnings = password && !useSsh ? [`${SSH_PASSWORD_ENV} is set, but the SSH tunnel is off. Give --ssh to use it.`] : [];
-  const stamp = now.toISOString().replace(/[:.]/g, '-');
   return {
-    ...args,
+    ...rest,
     host,
-    out: args.out ?? join(home, 'chatter-plc-recordings', `${host.replace(/[^\w.-]/g, '-')}-${stamp}`),
-    ssh: useSsh ? { ...ssh, ...(password ? { password } : {}), port: ssh.port ?? 22, username: ssh.username ?? 'user' } : undefined,
-    warnings,
+    out: rest.out ?? defaultFolder(home, host, now),
+    ssh: useSsh ? sshTunnel(ssh, password) : undefined,
+    warnings: unusedPassword(password, useSsh),
   };
+}
+
+const unusedPassword = (password: string | undefined, useSsh: boolean) =>
+  (password && !useSsh ? [`${SSH_PASSWORD_ENV} is set, but the SSH tunnel is off. Give --ssh to use it.`] : []);
+
+/** ~/chatter-plc-recordings/<host>-<time>: outside the repo */
+const defaultFolder = (home: string, host: string, now: Date) =>
+  join(home, 'chatter-plc-recordings', `${host.replace(/[^\w.-]/g, '-')}-${now.toISOString().replace(/[:.]/g, '-')}`);
+
+/** The tunnel options, with the password of the environment and the defaults of a TNC */
+function sshTunnel(ssh: Partial<SshTunnelOptions>, password: string | undefined): SshTunnelOptions {
+  return { ...ssh, ...(password ? { password } : {}), port: ssh.port ?? 22, username: ssh.username ?? 'user' };
+}
+
+interface RecordOptions {
+  out?: string;
+  intervalMs: number;
+  port: number;
+  timeoutMs: number;
+  positional: string[];
+}
+
+/** One option of the recorder that is not an --ssh option, or the host */
+function recordOption(arg: string, options: Options, args: RecordOptions): void {
+  switch (arg) {
+    case '--out': args.out = options.value(arg); break;
+    case '--interval': args.intervalMs = seconds(options.value(arg)); break;
+    case '--port': args.port = options.port(arg); break;
+    case '--timeout': args.timeoutMs = options.integer(arg, 1, undefined, 'a whole number greater than 0'); break;
+    default:
+      if (arg.startsWith('-')) throw new UsageError(`Unknown option ${arg}`);
+      args.positional.push(arg);
+  }
+}
+
+/** One --ssh option. --ssh only turns the tunnel on. */
+function sshOption(arg: string, options: Options, ssh: Partial<SshTunnelOptions>): void {
+  switch (arg) {
+    case '--ssh': break;
+    case '--ssh-key': ssh.privateKey = readFileSync(options.value(arg), 'utf8'); break;
+    case '--ssh-password':
+      throw new UsageError(`Do not give the SSH password on the command line: the shell keeps it, and other users can see it. Set ${SSH_PASSWORD_ENV}.`);
+    case '--ssh-passphrase': ssh.passphrase = options.value(arg); break;
+    case '--ssh-user': ssh.username = options.value(arg); break;
+    case '--ssh-port': ssh.port = options.port(arg); break;
+    case '--ssh-host-key': ssh.hostKey = options.value(arg); break;
+    default: throw new UsageError(`Unknown option ${arg}`);
+  }
 }
 
 function seconds(text: string): number {
