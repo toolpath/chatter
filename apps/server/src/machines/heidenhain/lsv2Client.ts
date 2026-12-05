@@ -277,9 +277,7 @@ export const openLsv2Session: OpenLsv2Session = (options, openStream = openLsv2S
 async function openSessionOn(connection: Lsv2Connection, options: Lsv2ConnectionOptions): Promise<Lsv2Session> {
   await connection.connect();
   try {
-    await loginInspect(connection, options);
-    const version = decodeVersion(await connection.request('R_VR', Buffer.alloc(0), 'S_VR'));
-    await agreeOnBufferSize(connection);
+    const { version } = await startInspectSession(connection, options);
     try {
       await connection.request('A_LG', cString(LOGIN.DNC), 'T_OK');
     } catch (error) {
@@ -294,6 +292,20 @@ async function openSessionOn(connection: Lsv2Connection, options: Lsv2Connection
     connection.close();
     throw error;
   }
+}
+
+export interface InspectSession {
+  version: ControlVersion;
+  /** The system parameters (R_PR), or null when the control refused them or Chatter cannot read them */
+  systemParameters: Buffer | null;
+}
+
+/** On an open connection: log in as INSPECT, read the version and the system parameters, and agree on the telegram size */
+export async function startInspectSession(connection: Lsv2Connection, options: Lsv2ConnectionOptions): Promise<InspectSession> {
+  await loginInspect(connection, options);
+  const version = decodeVersion(await connection.request('R_VR', Buffer.alloc(0), 'S_VR'));
+  const systemParameters = await agreeOnBufferSize(connection);
+  return { version, systemParameters };
 }
 
 /** A TNC7 holds each new LSV2 connection until someone clicks "Allow once" or "Allow always" on its screen */
@@ -318,16 +330,22 @@ async function loginInspect(connection: Lsv2Connection, options: Lsv2ConnectionO
   }
 }
 
-/** A bigger telegram size lets long program paths through. When the control does not tell its limit, 256 stays. */
-async function agreeOnBufferSize(connection: Lsv2Connection): Promise<void> {
+/**
+ * A bigger telegram size lets long program paths through. When the control does not tell its limit, 256 stays.
+ * Gives the system parameters, or null when the control refused them or Chatter cannot read them.
+ */
+async function agreeOnBufferSize(connection: Lsv2Connection): Promise<Buffer | null> {
+  let systemParameters: Buffer | null = null;
   try {
-    const maxBlockLength = decodeMaxBlockLength(await connection.request('R_PR', Buffer.alloc(0), 'S_PR'));
-    const option = bufferSizeFor(maxBlockLength);
-    if (!option) return;
+    const answer = await connection.request('R_PR', Buffer.alloc(0), 'S_PR');
+    const option = bufferSizeFor(decodeMaxBlockLength(answer));
+    systemParameters = answer;
+    if (!option) return systemParameters;
     await connection.request('C_CC', u16(option.code), 'T_OK');
     connection.setBufferSize(option.size);
   } catch (error) {
     // A refusal or an answer Chatter cannot read keeps the 256 bytes. A lost connection is a real failure.
     if (!connection.isOpen) throw error;
   }
+  return systemParameters;
 }

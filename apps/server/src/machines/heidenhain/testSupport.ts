@@ -2,7 +2,8 @@ import net from 'net';
 import type { Duplex } from 'stream';
 import ssh2 from 'ssh2';
 import type { AuthContext, Connection, ParsedKey, Server as SshServer } from 'ssh2';
-import { encodeAnswer, TelegramReader, u16, type Telegram } from './lsv2Protocol.js';
+import { encodeAnswer, TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
+import { PLC_REGIONS } from './plcReads.js';
 import { hostKeyFingerprint } from './lsv2Transport.js';
 
 const { Server, utils } = ssh2;
@@ -13,30 +14,90 @@ export type Lsv2Answer = (telegram: Telegram) => Buffer | null;
 export const ok = () => encodeAnswer('T_OK');
 export const refuse = (code: number) => encodeAnswer('T_ER', Buffer.from([1, code]));
 
-export function systemParameters(maxBlockLength: number): Buffer {
+/**
+ * The system parameters (S_PR). `layout` sets the PLC memory regions; a string region is counted in strings of
+ * `stringSize` bytes.
+ */
+export function systemParameters(maxBlockLength: number, layout?: PlcLayout, stringSize = 0): Buffer {
   const payload = Buffer.alloc(120);
+  PLC_REGIONS.forEach((region, index) => {
+    const { start, end } = layout?.[region] ?? { start: 0, end: 0 };
+    payload.writeUInt32BE(start, index * 8);
+    payload.writeUInt32BE(region === 'string' && stringSize ? (end - start) / stringSize : end - start, index * 8 + 4);
+  });
+  payload.writeUInt8(stringSize, 56);
   payload.writeUInt16BE(maxBlockLength, 98);
   return encodeAnswer('S_PR', payload);
 }
 
-/** A TNC 640 with the DNC option, running a program. `overrides` replace answers by key, e.g. "A_LG DNC" or "R_RI 26". */
-export function tnc640(overrides: Partial<Record<string, Lsv2Answer>> = {}): Lsv2Answer {
+/** The PLC memory regions that a Hermle TNC7 reported (field notes, 2026-12-04) */
+export const HERMLE_PLC_LAYOUT: PlcLayout = {
+  marker: { start: 43062, end: 58062 },
+  input: { start: 58062, end: 59561 },
+  output: { start: 59561, end: 61060 },
+  counter: { start: 61060, end: 61204 },
+  timer: { start: 61204, end: 62204 },
+  word: { start: 64, end: 40064 },
+  string: { start: 62204, end: 110204 },
+};
+
+export const hermleSystemParameters = (layout: PlcLayout = HERMLE_PLC_LAYOUT) => systemParameters(4088, layout, 240);
+
+/** The key of a telegram in the answer tables: "A_LG DNC", "R_RI 26", or the command */
+function keyOf(telegram: Telegram): string {
+  if (telegram.command === 'A_LG') return `A_LG ${telegram.payload.toString('latin1').replace(/\0/g, '')}`;
+  if (telegram.command === 'R_RI') return `R_RI ${telegram.payload.readUInt16BE(0)}`;
+  return telegram.command;
+}
+
+type Answers = Partial<Record<string, Lsv2Answer>>;
+
+/** Answers by key, `overrides` first. A telegram that no table knows gets error 22 (unknown telegram). */
+function answerFrom(answers: Answers, overrides: Answers): Lsv2Answer {
   return telegram => {
-    const login = telegram.payload.toString('latin1').replace(/\0/g, '');
-    const key = telegram.command === 'A_LG' ? `A_LG ${login}` : telegram.command === 'R_RI' ? `R_RI ${telegram.payload.readUInt16BE(0)}` : telegram.command;
-    const override = overrides[key];
-    if (override) return override(telegram);
-    switch (key) {
-      case 'A_LG INSPECT':
-      case 'A_LG DNC':
-      case 'C_CC': return ok();
-      case 'R_VR': return encodeAnswer('S_VR', Buffer.from('TNC640\x00340595 10 SP2\x00PLC\x00000\x00', 'latin1'));
-      case 'R_PR': return systemParameters(4096);
-      case 'R_RI 23': return encodeAnswer('S_RI', u16(4));
-      case 'R_RI 26': return encodeAnswer('S_RI', u16(0));
-      default: return refuse(22);
-    }
+    const key = keyOf(telegram);
+    const answer = overrides[key] ?? answers[key];
+    return answer ? answer(telegram) : refuse(22);
   };
+}
+
+/** A TNC 640 with the DNC option, running a program. `overrides` replace answers by key, e.g. "A_LG DNC" or "R_RI 26". */
+export function tnc640(overrides: Answers = {}): Lsv2Answer {
+  return answerFrom({
+    'A_LG INSPECT': ok,
+    'A_LG DNC': ok,
+    C_CC: ok,
+    R_VR: () => encodeAnswer('S_VR', Buffer.from('TNC640\x00340595 10 SP2\x00PLC\x00000\x00', 'latin1')),
+    R_PR: () => systemParameters(4096),
+    'R_RI 23': () => encodeAnswer('S_RI', u16(4)),
+    'R_RI 26': () => encodeAnswer('S_RI', u16(0)),
+  }, overrides);
+}
+
+/** PLC memory for the fake TNC7: each byte holds the low byte of its address */
+export function plcMemory(size = HERMLE_PLC_LAYOUT.string.end): Buffer {
+  return Buffer.from(Array.from({ length: size }, (_, address) => address & 0xff));
+}
+
+/**
+ * A Hermle TNC7 with no DNC option: it refuses the DNC login, allows PLCDEBUG, and answers R_MB from `memory`.
+ * An address below 64 or past the end gives error 52, and a read past the end comes back short, as on the real control.
+ */
+export function hermleTnc7(memory: Buffer = plcMemory(), overrides: Answers = {}): Lsv2Answer {
+  return answerFrom({
+    'A_LG INSPECT': ok,
+    'A_LG DNC': () => refuse(49),
+    'A_LG PLCDEBUG': ok,
+    C_CC: ok,
+    R_VR: () => encodeAnswer('S_VR', Buffer.from('TNC7\x00817625 18 SP1\x00H366.01.04SP4\x00SPLC\x00000\x00', 'latin1')),
+    R_PR: () => hermleSystemParameters(),
+    'R_RI 23': () => encodeAnswer('S_RI', u16(4)),
+    R_MB: telegram => {
+      const address = telegram.payload.readUInt32BE(0);
+      if (address < 64 || address >= memory.length) return refuse(52);
+      return encodeAnswer('S_MB', memory.subarray(address, Math.min(address + telegram.payload[4], memory.length)));
+    },
+  }, overrides);
 }
 
 /** Answer LSV2 telegrams on a stream (a TCP socket or an SSH channel) */

@@ -3,10 +3,12 @@ import {
   bufferSizeFor,
   checkReadOnly,
   controlFamily,
+  cString,
   decodeExecMode,
   decodeMaxBlockLength,
   decodeNcError,
   decodeOverrides,
+  decodePlcLayout,
   decodeProgramStack,
   decodeProgramStatus,
   decodeSpindleTool,
@@ -15,11 +17,15 @@ import {
   encodeRequest,
   isUnsupported,
   Lsv2Refused,
+  plcMemoryRequest,
   programFileName,
+  READ_ONLY_COMMANDS,
   refusalOf,
   TelegramReader,
   u16,
 } from './lsv2Protocol.js';
+import { PLC_READS } from './plcReads.js';
+import { hermleSystemParameters } from './testSupport.js';
 
 /** The payloads below follow the layouts that pyLSV2 documents; the values are examples */
 const hex = (text: string) => Buffer.from(text.replace(/\s/g, ''), 'hex');
@@ -93,6 +99,94 @@ describe('TelegramReader', () => {
     expect(reader.next()).toEqual({ command: 'T_OK', payload: Buffer.alloc(0) });
     expect(reader.next()?.command).toBe('S_RI');
     expect(reader.next()).toBeNull();
+  });
+});
+
+/**
+ * LSV2 commands that write, send a file, delete, move, set a parameter, the clock or PLC memory, press a key or lock
+ * the keyboard (the command set of pyLSV2 and the HEIDENHAIN docs, as far as we know it), and reads that Chatter
+ * does not use. The guard is a list of allowed commands, so a command that is missing here is refused all the same.
+ */
+const NOT_ALLOWED = [
+  'C_DC', 'C_DD', 'C_DM', 'C_DS', 'C_DT', 'C_EK', 'C_FC', 'C_FD', 'C_FL', 'C_FR', 'C_GC', 'C_LK', 'C_MB', 'C_MC',
+  'C_OP', 'C_ST', 'C_TP', 'R_CI', 'R_DI', 'R_DR', 'R_DT', 'R_FI', 'R_FL', 'R_MC', 'R_ST',
+];
+
+describe('the read-only guard of the encoder', () => {
+  it('allows only the session commands and the reads that Chatter uses', () => {
+    expect([...READ_ONLY_COMMANDS]).toEqual(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
+  });
+
+  it.each(NOT_ALLOWED)('refuses %s, with any payload', command => {
+    for (const payload of [Buffer.alloc(0), u16(7), plcMemoryRequest(PLC_READS[0].address, 1), cString('PLCDEBUG')]) {
+      expect(() => encodeRequest(command, payload)).toThrow('not a read-only LSV2 command');
+    }
+  });
+
+  it('allows only the logins INSPECT, DNC and PLCDEBUG, with no password', () => {
+    for (const name of ['INSPECT', 'DNC', 'PLCDEBUG']) expect(() => encodeRequest('A_LG', cString(name))).not.toThrow();
+    for (const payload of [cString('FILE'), cString('DATA'), cString('MONITOR'), cString('inspect'), Buffer.from('PLCDEBUG'),
+      Buffer.concat([cString('PLCDEBUG'), cString('secret')]), Buffer.alloc(0)]) {
+      expect(() => encodeRequest('A_LG', payload)).toThrow('login');
+    }
+  });
+
+  it('allows a log out with no name or with a known name', () => {
+    expect(() => encodeRequest('A_LO')).not.toThrow();
+    expect(() => encodeRequest('A_LO', cString('PLCDEBUG'))).not.toThrow();
+    expect(() => encodeRequest('A_LO', cString('FILE'))).toThrow('login');
+  });
+
+  it('allows R_MB only inside a range of PLC_READS', () => {
+    for (const read of PLC_READS) {
+      expect(() => encodeRequest('R_MB', plcMemoryRequest(read.address, read.length))).not.toThrow();
+      expect(() => encodeRequest('R_MB', plcMemoryRequest(read.address + read.length - 1, 1))).not.toThrow();
+    }
+  });
+
+  it('refuses R_MB outside PLC_READS, across the end of a range, and with 0 bytes', () => {
+    const tool = PLC_READS.find(read => read.name === 'tool')!;
+    const requests = [
+      plcMemoryRequest(64, 1),
+      plcMemoryRequest(tool.address - 1, 2),
+      plcMemoryRequest(tool.address + 1, tool.length),
+      plcMemoryRequest(tool.address, 0),
+    ];
+    for (const payload of requests) expect(() => encodeRequest('R_MB', payload)).toThrow('PLC_READS');
+  });
+
+  it('refuses an R_MB payload that is not a u32 address and a u8 byte count', () => {
+    const read = Buffer.concat([plcMemoryRequest(PLC_READS[0].address, 1), Buffer.from([0])]);
+    expect(() => encodeRequest('R_MB', read)).toThrow('u32 address and a u8 byte count');
+    expect(() => encodeRequest('R_MB', Buffer.alloc(0))).toThrow('u32 address and a u8 byte count');
+  });
+});
+
+describe('plcMemoryRequest', () => {
+  it('writes the address as a big-endian u32 and the byte count as a u8', () => {
+    expect(plcMemoryRequest(62204, 240).toString('hex')).toBe('0000f2fc' + 'f0');
+  });
+
+  it('refuses a byte count that does not fit in one byte', () => {
+    expect(() => plcMemoryRequest(62204, 256)).toThrow();
+  });
+});
+
+describe('decodePlcLayout', () => {
+  it('reads the first address and the end of each PLC memory region from the system parameters', () => {
+    expect(decodePlcLayout(hermleSystemParameters().subarray(8))).toEqual({
+      marker: { start: 43062, end: 58062 },
+      input: { start: 58062, end: 59561 },
+      output: { start: 59561, end: 61060 },
+      counter: { start: 61060, end: 61204 },
+      timer: { start: 61204, end: 62204 },
+      word: { start: 64, end: 40064 },
+      string: { start: 62204, end: 110204 },
+    });
+  });
+
+  it('refuses system parameters of a wrong size', () => {
+    expect(() => decodePlcLayout(Buffer.alloc(56))).toThrow('expected 120 or 124');
   });
 });
 

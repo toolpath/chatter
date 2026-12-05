@@ -9,6 +9,8 @@
  * and from field notes on iTNC 530 and TNC 640 controls. No code was copied.
  */
 
+import { PLC_REGIONS, plcReadFor, type PlcRegion } from './plcReads.js';
+
 /** The telegram size every control accepts before a bigger one is agreed */
 export const DEFAULT_BUFFER_SIZE = 256;
 
@@ -18,8 +20,9 @@ const HEADER_LENGTH = 8;
  * The commands Chatter may send. All of them only read, apart from the session commands
  * (log in, log out, and the telegram size). Anything else is refused before it reaches the socket,
  * so Chatter can never send a file, delete one, write a parameter or PLC memory, or press a key.
+ * R_MB reads PLC memory, and only the ranges of PLC_READS (plcReads.ts).
  */
-export const READ_ONLY_COMMANDS = ['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI'] as const;
+export const READ_ONLY_COMMANDS = ['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB'] as const;
 export type Lsv2Command = typeof READ_ONLY_COMMANDS[number];
 
 /** C_CC system commands that set the telegram size: the only C_CC commands Chatter sends */
@@ -37,6 +40,8 @@ export const LOGIN = {
   INSPECT: 'INSPECT',
   /** Read the run status and the program. Needs the DNC option (#18) on most TNC 6xx controls. */
   DNC: 'DNC',
+  /** Read PLC memory (R_MB). A TNC7 allows it with no password. Chatter uses it only to read. */
+  PLCDEBUG: 'PLCDEBUG',
 } as const;
 
 /** R_RI (run info) parameters, u16. The run values need the DNC login. */
@@ -98,13 +103,26 @@ export interface Telegram {
 
 const ALLOWED_COMMANDS = new Set<string>(READ_ONLY_COMMANDS);
 const ALLOWED_SYSTEM_COMMANDS = new Set<number>(SET_BUFFER_COMMANDS.map(option => option.code));
+/** A login is the name and a null byte: no other name, and no password */
+const ALLOWED_LOGINS = new Set<string>(Object.values(LOGIN).map(name => `${name}\0`));
 
-/** Throws for any command that could change the control */
+/** Throws for any command that could change the control, and for a login or a PLC read that is not allowed */
 export function checkReadOnly(command: string, payload: Buffer): void {
   if (!ALLOWED_COMMANDS.has(command)) throw new Error(`${command} is not a read-only LSV2 command`);
   if (command === 'C_CC' && (payload.length !== 2 || !ALLOWED_SYSTEM_COMMANDS.has(payload.readUInt16BE(0)))) {
     throw new Error('Only the telegram size may be set with C_CC');
   }
+  const loginName = payload.toString('latin1');
+  if (command === 'A_LG' && !ALLOWED_LOGINS.has(loginName)) throw new Error(`The login "${loginName}" is not allowed`);
+  if (command === 'A_LO' && payload.length > 0 && !ALLOWED_LOGINS.has(loginName)) throw new Error(`The login "${loginName}" is not allowed`);
+  if (command === 'R_MB') checkPlcMemoryRequest(payload);
+}
+
+function checkPlcMemoryRequest(payload: Buffer): void {
+  if (payload.length !== 5) throw new Error('R_MB: the request must be a u32 address and a u8 byte count');
+  const address = payload.readUInt32BE(0);
+  const length = payload[4];
+  if (!plcReadFor(address, length)) throw new Error(`R_MB: ${length} bytes from address ${address} are not in PLC_READS`);
 }
 
 /**
@@ -185,6 +203,14 @@ export function isUnsupported(error: unknown): boolean {
 // Payloads
 // ============================================
 
+/** R_MB: [u32 address][u8 byte count]. The answer S_MB holds the bytes. */
+export function plcMemoryRequest(address: number, length: number): Buffer {
+  const payload = Buffer.alloc(5);
+  payload.writeUInt32BE(address, 0);
+  payload.writeUInt8(length, 4);
+  return payload;
+}
+
 /** A text with a null byte at the end */
 export function cString(text: string): Buffer {
   return Buffer.concat([Buffer.from(text, 'latin1'), Buffer.from([0])]);
@@ -243,12 +269,35 @@ export function controlFamily(control: string): ControlFamily {
   return 'unknown';
 }
 
-/** R_PR, 120 or 124 bytes. Chatter needs only the biggest telegram the control takes. */
-export function decodeMaxBlockLength(payload: Buffer): number {
+function needSystemParameters(payload: Buffer): void {
   if (payload.length !== 120 && payload.length !== 124) {
     throw new Error(`system parameters: ${payload.length} bytes, expected 120 or 124`);
   }
+}
+
+/** R_PR, 120 or 124 bytes: the biggest telegram the control takes */
+export function decodeMaxBlockLength(payload: Buffer): number {
+  needSystemParameters(payload);
   return payload.readUInt16BE(98);
+}
+
+/** The addresses of each PLC memory region: from start to end - 1 */
+export type PlcLayout = Record<PlcRegion, { start: number; end: number }>;
+
+/**
+ * R_PR bytes 0–55: for each region in the order of PLC_REGIONS, [u32 first address][u32 count]. Byte 56: the size of
+ * one string. [A] A count is in bytes, as the Hermle TNC7 values show (each region ends where the next one starts).
+ * If words are 2 bytes, the word region is bigger than this: so the bound is too small, never too big.
+ */
+export function decodePlcLayout(payload: Buffer): PlcLayout {
+  needSystemParameters(payload);
+  const stringSize = payload[56];
+  const regions = PLC_REGIONS.map((region, index) => {
+    const start = payload.readUInt32BE(index * 8);
+    const count = payload.readUInt32BE(index * 8 + 4);
+    return [region, { start, end: start + count * (region === 'string' ? stringSize : 1) }] as const;
+  });
+  return Object.fromEntries(regions) as PlcLayout;
 }
 
 /** The biggest telegram size that both sides take, and the C_CC code that sets it */
