@@ -368,23 +368,42 @@ export async function runRecording(recording: PlcRecording, intervalMs: number, 
 
 export interface Recording {
   index: RecordingIndex;
-  /** The sample files, in the order of their index */
+  /** The sample files: samples[n] is the file of sample n (sampleFile(n)) */
   samples: Buffer[];
   lines: SampleLine[];
   events: EventLine[];
+  /** Things that the reader left out, for example a short last file */
+  warnings: string[];
 }
 
 const jsonLines = <T>(file: string): T[] => (existsSync(file) ? readFileSync(file, 'utf8') : '')
   .split('\n').filter(line => line.trim() !== '').map(line => JSON.parse(line) as T);
 
-/** Read a recording folder. A sample file of the wrong size stops the read. */
+/** The numbers of the sample files in a folder, in the order of the number: 9999.bin comes before 10000.bin */
+export function sampleNumbers(files: string[]): number[] {
+  return files.filter(file => /^\d+\.bin$/.test(file)).map(file => parseInt(file, 10)).sort((a, b) => a - b);
+}
+
+/**
+ * Read a recording folder. A short last sample file (the recorder stopped while it wrote it) is left out with a
+ * warning. A short file before it, or a missing number, stops the read.
+ */
 export function readRecording(folder: string): Recording {
   const index = JSON.parse(readFileSync(join(folder, 'index.json'), 'utf8')) as RecordingIndex;
-  const files = readdirSync(folder).filter(file => /^\d+\.bin$/.test(file)).sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
-  const samples = files.map(file => {
+  const numbers = sampleNumbers(readdirSync(folder));
+  const samples: Buffer[] = [];
+  const warnings: string[] = [];
+  numbers.forEach((number, position) => {
+    const file = sampleFile(number);
+    if (number !== samples.length) throw new Error(`${sampleFile(samples.length)} is missing`);
     const bytes = readFileSync(join(folder, file));
-    if (bytes.length !== index.sampleBytes) throw new Error(`${file} has ${bytes.length} bytes, not ${index.sampleBytes}`);
-    return bytes;
+    if (bytes.length !== index.sampleBytes) {
+      const problem = `${file} has ${bytes.length} bytes, not ${index.sampleBytes}`;
+      if (position < numbers.length - 1) throw new Error(problem);
+      warnings.push(`${problem}. It is the last file, so the recorder stopped while it wrote it. It is left out.`);
+      return;
+    }
+    samples.push(bytes);
   });
-  return { index, samples, lines: jsonLines<SampleLine>(join(folder, 'samples.jsonl')), events: jsonLines<EventLine>(join(folder, 'events.jsonl')) };
+  return { index, samples, lines: jsonLines<SampleLine>(join(folder, 'samples.jsonl')), events: jsonLines<EventLine>(join(folder, 'events.jsonl')), warnings };
 }

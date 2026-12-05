@@ -20,7 +20,16 @@ import {
   TestControl,
   type Lsv2Answer,
 } from '../../src/machines/heidenhain/testSupport.js';
-import { MAX_AUTH_FAILURES, PlcRecording, readRecording, RECONNECT_MAX_MS, runRecording, type RecordingIndex } from './recorder.js';
+import {
+  MAX_AUTH_FAILURES,
+  PlcRecording,
+  readRecording,
+  RECONNECT_MAX_MS,
+  runRecording,
+  sampleFile,
+  sampleNumbers,
+  type RecordingIndex,
+} from './recorder.js';
 
 /** A small layout, so that a sample takes few reads: it holds the candidates 7264 and 48356 */
 const LAYOUT: PlcLayout = { ...HERMLE_PLC_LAYOUT, word: { start: 7000, end: 7600 }, marker: { start: 48200, end: 48600 } };
@@ -419,5 +428,53 @@ describe('PlcRecording', () => {
     expect(read.samples[1]).toEqual(readFileSync(join(out, '0001.bin')));
     expect(read.lines.map(line => line.index)).toEqual([0, 1]);
     expect(read.events).toEqual([expect.objectContaining({ label: 'hold', sample: 1 })]);
+  });
+});
+
+describe('readRecording', () => {
+  let folder: string;
+
+  beforeEach(() => {
+    folder = mkdtempSync(join(tmpdir(), 'plc-read-'));
+    writeFileSync(join(folder, 'index.json'), JSON.stringify({ sampleBytes: 2, ranges: [], layout: HERMLE_PLC_LAYOUT }));
+  });
+
+  afterEach(() => {
+    rmSync(folder, { recursive: true, force: true });
+  });
+
+  const writeSample = (number: number, bytes: number[]) => writeFileSync(join(folder, `${String(number).padStart(4, '0')}.bin`), Buffer.from(bytes));
+
+  it('keys each sample by the number of its file', () => {
+    for (const number of [2, 0, 1]) writeSample(number, [number, 0xaa]);
+    writeFileSync(join(folder, 'notes.txt'), 'x');
+    const { samples, warnings } = readRecording(folder);
+    expect(samples.map(sample => sample[0])).toEqual([0, 1, 2]);
+    expect(warnings).toEqual([]);
+  });
+
+  it('orders the files by number, so that 9999.bin comes before 10000.bin', () => {
+    expect(sampleNumbers(['10000.bin', '9999.bin', '0000.bin', '10001.bin', 'index.json', '0001.bin.tmp'])).toEqual([0, 9999, 10000, 10001]);
+    expect(sampleFile(9999)).toBe('9999.bin');
+    expect(sampleFile(10000)).toBe('10000.bin');
+  });
+
+  it('leaves out a short last file with a warning: the recorder stopped while it wrote it', () => {
+    writeSample(0, [1, 2]);
+    writeSample(1, [3, 4]);
+    writeSample(2, [5]);
+    const { samples, warnings } = readRecording(folder);
+    expect(samples.map(sample => [...sample])).toEqual([[1, 2], [3, 4]]);
+    expect(warnings).toEqual(['0002.bin has 1 bytes, not 2. It is the last file, so the recorder stopped while it wrote it. It is left out.']);
+  });
+
+  it('stops at a short file that is not the last, and at a missing file', () => {
+    writeSample(0, [1, 2]);
+    writeSample(1, [3]);
+    writeSample(2, [5, 6]);
+    expect(() => readRecording(folder)).toThrow('0001.bin has 1 bytes, not 2');
+    writeSample(1, [3, 4]);
+    writeSample(4, [7, 8]);
+    expect(() => readRecording(folder)).toThrow('0003.bin is missing');
   });
 });

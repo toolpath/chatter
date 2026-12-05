@@ -28,6 +28,7 @@ function main(): void {
   const options = argsOrExit(() => parseDiffArgs(process.argv.slice(2)), DIFF_USAGE);
   const recording = readRecording(options.folder);
   const { index, samples, events } = recording;
+  recording.warnings.forEach(warning => console.warn(warning));
   console.log(`${options.folder}: ${samples.length} samples of ${index.control}, PLC ${index.plc}, ${events.length} marks.`);
 
   const between = options.between ?? (options.windows.length === 0 && options.track.length === 0 ? ['hold', 'resume'] : undefined);
