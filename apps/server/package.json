@@ -14,7 +14,7 @@
     "build": "tsc -p tsconfig.build.json",
     "test": "vitest",
     "test:run": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p scripts",
     "reset-password": "node dist/resetPassword.js",
     "reset-password:dev": "tsx src/resetPassword.ts"
   },
