@@ -92,6 +92,23 @@ describe('TelegramReader', () => {
     expect(reader.next()).toEqual({ command: 'S_RI', payload: hex('0004') });
   });
 
+  it('refuses a payload length of more than 64 KB, which no control sends', () => {
+    const header = (length: number) => {
+      const bytes = Buffer.alloc(8);
+      bytes.writeUInt32BE(length, 0);
+      bytes.write('S_RI', 4, 'latin1');
+      return bytes;
+    };
+    const reader = new TelegramReader();
+    reader.push(Buffer.concat([header(65536), Buffer.alloc(65536)]));
+    expect(reader.next()?.payload.length).toBe(65536);
+    expect(() => reader.push(header(65537))).toThrow('65537 bytes');
+    const second = new TelegramReader();
+    second.push(Buffer.concat([encodeAnswer('T_OK'), header(0xffffffff)]));
+    expect(second.next()?.command).toBe('T_OK');
+    expect(() => second.next()).toThrow('4294967295 bytes');
+  });
+
   it('cuts two telegrams that came in one chunk', () => {
     const reader = new TelegramReader();
     reader.push(Buffer.concat([encodeAnswer('T_OK'), encodeAnswer('S_RI', hex('0007'))]));

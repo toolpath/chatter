@@ -16,6 +16,9 @@ export const DEFAULT_BUFFER_SIZE = 256;
 
 const HEADER_LENGTH = 8;
 
+/** No control sends a longer payload: the biggest telegram of a TNC is a u16 (R_PR) */
+const MAX_PAYLOAD_LENGTH = 64 * 1024;
+
 /**
  * The commands Chatter may send. All of them only read, apart from the session commands
  * (log in, log out, and the telegram size). Anything else is refused before it reaches the socket,
@@ -144,15 +147,16 @@ export function encodeRequest(command: string, payload: Buffer = Buffer.alloc(0)
 export class TelegramReader {
   private buffered: Buffer = Buffer.alloc(0);
 
+  /** Throws when the next telegram says it is longer than 64 KB: then the stream cannot be trusted */
   push(chunk: Buffer): void {
     this.buffered = this.buffered.length === 0 ? chunk : Buffer.concat([this.buffered, chunk]);
+    this.payloadLength();
   }
 
-  /** The next whole telegram, or null while it has not all arrived */
+  /** The next whole telegram, or null while it has not all arrived. Throws as push() does. */
   next(): Telegram | null {
-    if (this.buffered.length < HEADER_LENGTH) return null;
-    const length = this.buffered.readUInt32BE(0);
-    if (this.buffered.length < HEADER_LENGTH + length) return null;
+    const length = this.payloadLength();
+    if (length === null || this.buffered.length < HEADER_LENGTH + length) return null;
     const telegram = {
       command: this.buffered.toString('latin1', 4, HEADER_LENGTH),
       payload: Buffer.from(this.buffered.subarray(HEADER_LENGTH, HEADER_LENGTH + length)),
@@ -163,6 +167,15 @@ export class TelegramReader {
 
   clear(): void {
     this.buffered = Buffer.alloc(0);
+  }
+
+  private payloadLength(): number | null {
+    if (this.buffered.length < HEADER_LENGTH) return null;
+    const length = this.buffered.readUInt32BE(0);
+    if (length > MAX_PAYLOAD_LENGTH) {
+      throw new Error(`An LSV2 telegram of ${length} bytes is longer than ${MAX_PAYLOAD_LENGTH}: the stream cannot be trusted`);
+    }
+    return length;
   }
 }
 

@@ -76,6 +76,14 @@ describe('openLsv2Session', () => {
     await expect(opened.readProgramStatus()).rejects.toThrow('Not connected');
   });
 
+  it('closes the connection when an answer says it is longer than 64 KB', async () => {
+    const tooLong = Buffer.concat([encodeAnswer('S_RI', u16(4)).subarray(0, 8), Buffer.alloc(16)]);
+    tooLong.writeUInt32BE(65537, 0);
+    const opened = await open(tnc640({ 'R_RI 23': () => tooLong }));
+    await expect(opened.readExecMode()).rejects.toThrow('65537 bytes');
+    expect(opened.isOpen).toBe(false);
+  });
+
   it('notices when the control closes the connection', async () => {
     const opened = await open(tnc640());
     await control.stop();

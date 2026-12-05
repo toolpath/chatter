@@ -155,13 +155,24 @@ export class Lsv2Connection {
   }
 
   private onData(chunk: Buffer): void {
-    this.reader.push(chunk);
+    try {
+      this.reader.push(chunk);
+    } catch (error) {
+      this.fail(error as Error);
+      return;
+    }
     this.deliver();
   }
 
   private deliver(): void {
     if (!this.waiting) return;
-    const telegram = this.reader.next();
+    let telegram: Telegram | null;
+    try {
+      telegram = this.reader.next();
+    } catch (error) {
+      this.fail(error as Error);
+      return;
+    }
     if (!telegram) return;
     const waiting = this.waiting;
     this.waiting = null;
