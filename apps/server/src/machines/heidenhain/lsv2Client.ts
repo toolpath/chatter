@@ -12,14 +12,12 @@ import {
   decodeSpindleTool,
   decodeVersion,
   DEFAULT_BUFFER_SIZE,
-  encodeTelegram,
+  encodeRequest,
   LOGIN,
   LSV2_ERROR,
   Lsv2Refused,
-  READ_ONLY_COMMANDS,
   refusalOf,
   RUN_INFO,
-  SET_BUFFER_COMMANDS,
   TelegramReader,
   u16,
   type ControlFamily,
@@ -34,9 +32,6 @@ import { openSshTunnel, openTcpStream, type Lsv2Stream, type SshTunnelOptions } 
 
 /** At most this many errors are read from the error list in one poll */
 const MAX_NC_ERRORS = 50;
-
-const ALLOWED_COMMANDS = new Set<string>(READ_ONLY_COMMANDS);
-const ALLOWED_SYSTEM_COMMANDS = new Set<number>(SET_BUFFER_COMMANDS.map(option => option.code));
 
 export interface Lsv2ConnectionOptions {
   host: string;
@@ -128,10 +123,10 @@ export class Lsv2Connection {
   }
 
   private async send(command: string, payload: Buffer, expected: string): Promise<Buffer> {
-    checkReadOnly(command, payload);
+    // Build the telegram first: a command that could change the control throws here, before any check of the socket
+    const telegram = encodeRequest(command, payload);
     const socket = this.socket;
     if (!socket) throw new Error('Not connected');
-    const telegram = encodeTelegram(command, payload);
     if (telegram.length > this.bufferSize) {
       throw new Error(`${command}: a telegram of ${telegram.length} bytes is bigger than the agreed ${this.bufferSize}`);
     }
@@ -184,14 +179,6 @@ export class Lsv2Connection {
     const waiting = this.waiting;
     this.waiting = null;
     waiting?.reject(error);
-  }
-}
-
-/** Throws for any command that could change the control */
-export function checkReadOnly(command: string, payload: Buffer): void {
-  if (!ALLOWED_COMMANDS.has(command)) throw new Error(`${command} is not a read-only LSV2 command`);
-  if (command === 'C_CC' && (payload.length !== 2 || !ALLOWED_SYSTEM_COMMANDS.has(payload.readUInt16BE(0)))) {
-    throw new Error('Only the telegram size may be set with C_CC');
   }
 }
 

@@ -2,7 +2,7 @@ import net from 'net';
 import type { Duplex } from 'stream';
 import ssh2 from 'ssh2';
 import type { AuthContext, Connection, ParsedKey, Server as SshServer } from 'ssh2';
-import { encodeTelegram, TelegramReader, u16, type Telegram } from './lsv2Protocol.js';
+import { encodeAnswer, TelegramReader, u16, type Telegram } from './lsv2Protocol.js';
 import { hostKeyFingerprint } from './lsv2Transport.js';
 
 const { Server, utils } = ssh2;
@@ -10,13 +10,13 @@ const { Server, utils } = ssh2;
 /** Answers one telegram; null sends nothing */
 export type Lsv2Answer = (telegram: Telegram) => Buffer | null;
 
-export const ok = () => encodeTelegram('T_OK');
-export const refuse = (code: number) => encodeTelegram('T_ER', Buffer.from([1, code]));
+export const ok = () => encodeAnswer('T_OK');
+export const refuse = (code: number) => encodeAnswer('T_ER', Buffer.from([1, code]));
 
 export function systemParameters(maxBlockLength: number): Buffer {
   const payload = Buffer.alloc(120);
   payload.writeUInt16BE(maxBlockLength, 98);
-  return encodeTelegram('S_PR', payload);
+  return encodeAnswer('S_PR', payload);
 }
 
 /** A TNC 640 with the DNC option, running a program. `overrides` replace answers by key, e.g. "A_LG DNC" or "R_RI 26". */
@@ -30,10 +30,10 @@ export function tnc640(overrides: Partial<Record<string, Lsv2Answer>> = {}): Lsv
       case 'A_LG INSPECT':
       case 'A_LG DNC':
       case 'C_CC': return ok();
-      case 'R_VR': return encodeTelegram('S_VR', Buffer.from('TNC640\x00340595 10 SP2\x00PLC\x00000\x00', 'latin1'));
+      case 'R_VR': return encodeAnswer('S_VR', Buffer.from('TNC640\x00340595 10 SP2\x00PLC\x00000\x00', 'latin1'));
       case 'R_PR': return systemParameters(4096);
-      case 'R_RI 23': return encodeTelegram('S_RI', u16(4));
-      case 'R_RI 26': return encodeTelegram('S_RI', u16(0));
+      case 'R_RI 23': return encodeAnswer('S_RI', u16(4));
+      case 'R_RI 26': return encodeAnswer('S_RI', u16(0));
       default: return refuse(22);
     }
   };
@@ -51,6 +51,50 @@ export function serveLsv2(stream: Duplex, answer: Lsv2Answer, received: Telegram
     }
   });
   stream.on('error', () => undefined);
+}
+
+/** A small LSV2 server on this computer. `answer` replies to each telegram; null sends nothing. */
+export class TestControl {
+  readonly received: Telegram[] = [];
+  private server: net.Server | null = null;
+  private readonly sockets = new Set<net.Socket>();
+  /** Split each answer in two writes, as TCP may */
+  splitAnswers = true;
+
+  constructor(private readonly answer: Lsv2Answer) {}
+
+  async start(): Promise<number> {
+    this.server = net.createServer(socket => {
+      this.sockets.add(socket);
+      const reader = new TelegramReader();
+      socket.on('data', chunk => {
+        reader.push(chunk);
+        for (let telegram = reader.next(); telegram; telegram = reader.next()) {
+          this.received.push(telegram);
+          const reply = this.answer(telegram);
+          if (!reply) continue;
+          if (this.splitAnswers && reply.length > 5) {
+            socket.write(reply.subarray(0, 5));
+            setTimeout(() => socket.write(reply.subarray(5)), 2);
+          } else {
+            socket.write(reply);
+          }
+        }
+      });
+      socket.on('error', () => undefined);
+    });
+    await new Promise<void>(resolve => this.server!.listen(0, '127.0.0.1', resolve));
+    return (this.server!.address() as net.AddressInfo).port;
+  }
+
+  async stop(): Promise<void> {
+    this.sockets.forEach(socket => socket.destroy());
+    await new Promise(resolve => this.server?.close(resolve));
+  }
+
+  commands(): string[] {
+    return this.received.map(telegram => `${telegram.command} ${telegram.payload.toString('latin1')}`.trim());
+  }
 }
 
 export interface TestSshUser {

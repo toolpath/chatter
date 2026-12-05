@@ -1,54 +1,9 @@
-import net from 'net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { checkReadOnly, openLsv2Session, type Lsv2Session } from './lsv2Client.js';
-import { encodeTelegram, Lsv2Refused, TelegramReader, u16, type Telegram } from './lsv2Protocol.js';
-import { refuse, systemParameters, tnc640, type Lsv2Answer } from './testSupport.js';
+import { openLsv2Session, type Lsv2Session } from './lsv2Client.js';
+import { encodeAnswer, Lsv2Refused, u16 } from './lsv2Protocol.js';
+import { refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
 
 type Answer = Lsv2Answer;
-
-/** A small LSV2 server on this computer. `answer` replies to each telegram; null sends nothing. */
-class TestControl {
-  readonly received: Telegram[] = [];
-  private server: net.Server | null = null;
-  private readonly sockets = new Set<net.Socket>();
-  /** Split each answer in two writes, as TCP may */
-  splitAnswers = true;
-
-  constructor(private readonly answer: Answer) {}
-
-  async start(): Promise<number> {
-    this.server = net.createServer(socket => {
-      this.sockets.add(socket);
-      const reader = new TelegramReader();
-      socket.on('data', chunk => {
-        reader.push(chunk);
-        for (let telegram = reader.next(); telegram; telegram = reader.next()) {
-          this.received.push(telegram);
-          const reply = this.answer(telegram);
-          if (!reply) continue;
-          if (this.splitAnswers && reply.length > 5) {
-            socket.write(reply.subarray(0, 5));
-            setTimeout(() => socket.write(reply.subarray(5)), 2);
-          } else {
-            socket.write(reply);
-          }
-        }
-      });
-      socket.on('error', () => undefined);
-    });
-    await new Promise<void>(resolve => this.server!.listen(0, '127.0.0.1', resolve));
-    return (this.server!.address() as net.AddressInfo).port;
-  }
-
-  async stop(): Promise<void> {
-    this.sockets.forEach(socket => socket.destroy());
-    await new Promise(resolve => this.server?.close(resolve));
-  }
-
-  commands(): string[] {
-    return this.received.map(telegram => `${telegram.command} ${telegram.payload.toString('latin1')}`.trim());
-  }
-}
 
 describe('openLsv2Session', () => {
   let control: TestControl;
@@ -93,7 +48,7 @@ describe('openLsv2Session', () => {
   });
 
   it('reads the error list until the control says there is no next error', async () => {
-    const errors = [encodeTelegram('S_RI', Buffer.concat([Buffer.from('0001000200000457', 'hex'), Buffer.from('Door open\0', 'latin1')]))];
+    const errors = [encodeAnswer('S_RI', Buffer.concat([Buffer.from('0001000200000457', 'hex'), Buffer.from('Door open\0', 'latin1')]))];
     const opened = await open(tnc640({
       'R_RI 27': () => errors[0],
       'R_RI 28': () => refuse(57),
@@ -133,24 +88,5 @@ describe('openLsv2Session', () => {
     const port = await control.start();
     await control.stop();
     await expect(openLsv2Session({ host: '127.0.0.1', port, timeoutMs: 500 })).rejects.toThrow();
-  });
-});
-
-describe('checkReadOnly', () => {
-  it('lets through only the commands that read, and the session commands', () => {
-    expect(() => checkReadOnly('R_RI', u16(23))).not.toThrow();
-    expect(() => checkReadOnly('A_LG', Buffer.from('DNC\0'))).not.toThrow();
-  });
-
-  it('refuses file transfer, delete, parameter, PLC and key commands', () => {
-    for (const command of ['C_FL', 'R_FL', 'C_FD', 'C_DD', 'C_MC', 'R_MB', 'C_EK', 'C_LK', 'C_DT']) {
-      expect(() => checkReadOnly(command, Buffer.alloc(0))).toThrow('not a read-only');
-    }
-  });
-
-  it('allows C_CC only to set the telegram size', () => {
-    expect(() => checkReadOnly('C_CC', u16(7))).not.toThrow();
-    expect(() => checkReadOnly('C_CC', u16(1))).toThrow('telegram size'); // RESET_TNC
-    expect(() => checkReadOnly('C_CC', u16(12))).toThrow('telegram size'); // screen dump
   });
 });

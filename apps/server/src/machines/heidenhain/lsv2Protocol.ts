@@ -96,8 +96,33 @@ export interface Telegram {
   payload: Buffer;
 }
 
-export function encodeTelegram(command: string, payload: Buffer = Buffer.alloc(0)): Buffer {
-  if (command.length !== 4) throw new Error(`An LSV2 command has 4 characters: "${command}"`);
+const ALLOWED_COMMANDS = new Set<string>(READ_ONLY_COMMANDS);
+const ALLOWED_SYSTEM_COMMANDS = new Set<number>(SET_BUFFER_COMMANDS.map(option => option.code));
+
+/** Throws for any command that could change the control */
+export function checkReadOnly(command: string, payload: Buffer): void {
+  if (!ALLOWED_COMMANDS.has(command)) throw new Error(`${command} is not a read-only LSV2 command`);
+  if (command === 'C_CC' && (payload.length !== 2 || !ALLOWED_SYSTEM_COMMANDS.has(payload.readUInt16BE(0)))) {
+    throw new Error('Only the telegram size may be set with C_CC');
+  }
+}
+
+/**
+ * A request to the control. This is the only way to build one: a command that is not in READ_ONLY_COMMANDS,
+ * or a payload that could change the control, throws here.
+ */
+export function encodeRequest(command: string, payload: Buffer = Buffer.alloc(0)): Buffer {
+  checkReadOnly(command, payload);
+  return frame(command, payload);
+}
+
+/** An answer of the control (T_xx or S_xx), for the fake controls of the tests. It cannot build a request. */
+export function encodeAnswer(answer: string, payload: Buffer = Buffer.alloc(0)): Buffer {
+  if (!/^[TS]_[A-Z]{2}$/.test(answer)) throw new Error(`"${answer}" is not an LSV2 answer`);
+  return frame(answer, payload);
+}
+
+function frame(command: string, payload: Buffer): Buffer {
   const header = Buffer.alloc(HEADER_LENGTH);
   header.writeUInt32BE(payload.length, 0);
   header.write(command, 4, 'latin1');

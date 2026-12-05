@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bufferSizeFor,
+  checkReadOnly,
   controlFamily,
   decodeExecMode,
   decodeMaxBlockLength,
@@ -10,36 +11,76 @@ import {
   decodeProgramStatus,
   decodeSpindleTool,
   decodeVersion,
-  encodeTelegram,
+  encodeAnswer,
+  encodeRequest,
   isUnsupported,
   Lsv2Refused,
   programFileName,
   refusalOf,
   TelegramReader,
+  u16,
 } from './lsv2Protocol.js';
 
 /** The payloads below follow the layouts that pyLSV2 documents; the values are examples */
 const hex = (text: string) => Buffer.from(text.replace(/\s/g, ''), 'hex');
 
-describe('encodeTelegram', () => {
+describe('encodeRequest', () => {
   it('writes the payload length, then the command, then the payload', () => {
-    expect(encodeTelegram('A_LG', Buffer.from('INSPECT\0', 'latin1')).toString('hex'))
+    expect(encodeRequest('A_LG', Buffer.from('INSPECT\0', 'latin1')).toString('hex'))
       .toBe('00000008' + '415f4c47' + '494e5350454354' + '00');
   });
 
   it('sends a command without a payload as 8 bytes', () => {
-    expect(encodeTelegram('R_VR').toString('hex')).toBe('00000000' + '525f5652');
+    expect(encodeRequest('R_VR').toString('hex')).toBe('00000000' + '525f5652');
   });
 
-  it('refuses a command that is not 4 characters', () => {
-    expect(() => encodeTelegram('R_V')).toThrow('4 characters');
+  it('refuses a command that is not in the read-only list', () => {
+    expect(() => encodeRequest('R_V')).toThrow('not a read-only LSV2 command');
+    expect(() => encodeRequest('C_FL')).toThrow('not a read-only LSV2 command');
+  });
+
+  it('refuses a C_CC that does not set the telegram size', () => {
+    expect(() => encodeRequest('C_CC', u16(1))).toThrow('telegram size');
+  });
+});
+
+describe('encodeAnswer', () => {
+  it('builds the answers of a control', () => {
+    expect(encodeAnswer('T_OK').toString('hex')).toBe('00000000' + '545f4f4b');
+    expect(encodeAnswer('S_RI', hex('0004')).toString('hex')).toBe('00000002' + '535f5249' + '0004');
+  });
+
+  it('cannot build a request', () => {
+    for (const command of ['A_LG', 'C_CC', 'R_RI', 'C_FL', 'T_O', 'S_RIX']) {
+      expect(() => encodeAnswer(command)).toThrow('is not an LSV2 answer');
+    }
+  });
+});
+
+describe('checkReadOnly', () => {
+  it('lets through only the commands that read, and the session commands', () => {
+    expect(() => checkReadOnly('R_RI', u16(23))).not.toThrow();
+    expect(() => checkReadOnly('A_LG', Buffer.from('DNC\0'))).not.toThrow();
+  });
+
+  it('refuses file transfer, delete, parameter, PLC and key commands', () => {
+    for (const command of ['C_FL', 'R_FL', 'C_FD', 'C_DD', 'C_MC', 'C_EK', 'C_LK', 'C_DT']) {
+      expect(() => checkReadOnly(command, Buffer.alloc(0))).toThrow('not a read-only');
+    }
+  });
+
+  it('allows C_CC only to set the telegram size', () => {
+    expect(() => checkReadOnly('C_CC', u16(7))).not.toThrow();
+    expect(() => checkReadOnly('C_CC', u16(1))).toThrow('telegram size'); // RESET_TNC
+    expect(() => checkReadOnly('C_CC', u16(12))).toThrow('telegram size'); // screen dump
+    expect(() => checkReadOnly('C_CC', Buffer.concat([u16(7), u16(0)]))).toThrow('telegram size');
   });
 });
 
 describe('TelegramReader', () => {
   it('waits until a split telegram has all arrived', () => {
     const reader = new TelegramReader();
-    const telegram = encodeTelegram('S_RI', hex('0004'));
+    const telegram = encodeAnswer('S_RI', hex('0004'));
     reader.push(telegram.subarray(0, 5));
     expect(reader.next()).toBeNull();
     reader.push(telegram.subarray(5));
@@ -48,7 +89,7 @@ describe('TelegramReader', () => {
 
   it('cuts two telegrams that came in one chunk', () => {
     const reader = new TelegramReader();
-    reader.push(Buffer.concat([encodeTelegram('T_OK'), encodeTelegram('S_RI', hex('0007'))]));
+    reader.push(Buffer.concat([encodeAnswer('T_OK'), encodeAnswer('S_RI', hex('0007'))]));
     expect(reader.next()).toEqual({ command: 'T_OK', payload: Buffer.alloc(0) });
     expect(reader.next()?.command).toBe('S_RI');
     expect(reader.next()).toBeNull();
