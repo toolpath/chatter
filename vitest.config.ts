@@ -12,6 +12,7 @@ export default defineConfig({
         'packages/shared/src/**/*.ts',
         'apps/web/src/**/*.{ts,tsx}',
         'apps/server/src/**/*.ts',
+        'apps/server/scripts/**/*.ts',
         'tools/fake-machines/**/*.ts',
         'tools/fake-notify/**/*.ts',
         'tools/quality/**/*.ts',
