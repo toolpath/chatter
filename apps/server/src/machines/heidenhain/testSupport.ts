@@ -91,19 +91,31 @@ export function plcMemory(size = HERMLE_PLC_LAYOUT.string.end): Buffer {
   return Buffer.from(Array.from({ length: size }, (_, address) => address & 0xff));
 }
 
+/** The axis positions of the fake TNC7 (R_RI 22) */
+export const HERMLE_AXES: Record<string, string> = { X: '12.500', Y: '-3.250', Z: '100.000' };
+
+function axisPositions(axes: Record<string, string>): Buffer {
+  const names = Object.keys(axes);
+  const strings = [...names.map(name => axes[name]), ...names].map(text => `${text}\0`).join('');
+  return Buffer.concat([Buffer.from([0, names.length]), Buffer.from(strings, 'latin1')]);
+}
+
 /**
  * A Hermle TNC7 with no DNC option: it refuses the DNC login, allows PLCDEBUG, and answers R_MB from `memory`.
  * An address below 64 or past the end gives error 52, and a read past the end comes back short, as on the real control.
+ * Each read takes the bytes that `memory` holds at that time, so a test can change them between two samples.
  */
 export function hermleTnc7(memory: Buffer = plcMemory(), overrides: Answers = {}): Lsv2Answer {
   return answerFrom({
     'A_LG INSPECT': ok,
     'A_LG DNC': () => refuse(49),
     'A_LG PLCDEBUG': ok,
+    A_LO: ok,
     C_CC: ok,
     R_VR: () => encodeAnswer('S_VR', Buffer.from('TNC7\x00817625 18 SP1\x00H366.01.04SP4\x00SPLC\x00000\x00', 'latin1')),
     R_PR: () => hermleSystemParameters(),
     'R_RI 23': () => encodeAnswer('S_RI', u16(4)),
+    'R_RI 22': () => encodeAnswer('S_RI', axisPositions(HERMLE_AXES)),
     R_MB: telegram => {
       const address = telegram.payload.readUInt32BE(0);
       if (address < 64 || address >= memory.length) return refuse(52);

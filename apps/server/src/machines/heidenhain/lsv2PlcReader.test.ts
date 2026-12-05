@@ -6,6 +6,7 @@ import { PLC_READS, plcReadTable, type PlcRead } from './plcReads.js';
 import {
   encodeAnswer,
   hermleSystemParameters,
+  HERMLE_AXES,
   hermleTnc7,
   HERMLE_PLC_LAYOUT,
   onlyReads,
@@ -111,6 +112,28 @@ describe('openPlcReader', () => {
     await expect(openPlcReader({ host: '127.0.0.1', port, timeoutMs: 1000 })).rejects.toBeInstanceOf(Lsv2Refused);
     await control.closed();
     expect(control.commands()).toEqual(['A_LG INSPECT\0']);
+  });
+
+  it('reads the mode (R_RI 23) and the axis positions (R_RI 22) on the PLCDEBUG login', async () => {
+    const opened = await openAsPlcDebug();
+    expect(await opened.readExecMode()).toBe('AUTOMATIC');
+    expect(await opened.readAxisPositions()).toEqual(HERMLE_AXES);
+    expect(control.commands().slice(-2)).toEqual([`R_RI ${u16(23).toString('latin1')}`, `R_RI ${u16(22).toString('latin1')}`]);
+  });
+
+  it('keeps the raw system parameters (S_PR), and has no SSH host key on a TCP connection', async () => {
+    const opened = await open();
+    expect(opened.systemParameters).toEqual(hermleSystemParameters().subarray(8));
+    expect(opened.hostKey).toBeUndefined();
+  });
+
+  it('logs out of everything with an empty A_LO, and then reads no PLC memory', async () => {
+    const opened = await openAsPlcDebug();
+    await opened.logout();
+    expect(control.commands().at(-1)).toBe('A_LO');
+    expect(control.received.at(-1)!.payload.length).toBe(0);
+    expect(opened.isPlcDebug).toBe(false);
+    await expectRefusedBeforeSending(() => opened.readPlcMemory(running.address, 1), 'PLCDEBUG');
   });
 
   describe('the PLC layout from R_PR', () => {

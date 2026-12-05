@@ -4,6 +4,7 @@ import {
   checkReadOnly,
   controlFamily,
   cString,
+  decodeAxisPositions,
   decodeExecMode,
   decodeMaxBlockLength,
   decodeNcError,
@@ -382,5 +383,18 @@ describe('programFileName', () => {
   it('keeps the file name of a path', () => {
     expect(programFileName('TNC:\\nc_prog\\demo\\PART.h')).toBe('PART.h');
     expect(programFileName('PART.h')).toBe('PART.h');
+  });
+});
+
+describe('decodeAxisPositions', () => {
+  it('gives each axis name with the value as the control writes it', () => {
+    const payload = Buffer.concat([Buffer.from([0, 3]), Buffer.from('12.500\x00-3.25\x00100\x00X\x00Y\x00Z\x00', 'latin1')]);
+    expect(decodeAxisPositions(payload)).toEqual({ X: '12.500', Y: '-3.25', Z: '100' });
+  });
+
+  it('names an axis with no name by its number, and reads no axis from a short answer', () => {
+    expect(decodeAxisPositions(Buffer.concat([Buffer.from([0, 2]), Buffer.from('1\x002\x00', 'latin1')]))).toEqual({ axis0: '1', axis1: '2' });
+    expect(decodeAxisPositions(Buffer.from([0]))).toEqual({});
+    expect(decodeAxisPositions(Buffer.from([0, 0xff]))).toEqual({});
   });
 });

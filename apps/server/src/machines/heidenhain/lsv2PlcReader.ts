@@ -1,9 +1,13 @@
 import { Lsv2Connection, openLsv2Stream, startInspectSession, type Lsv2ConnectionOptions } from './lsv2Client.js';
 import {
   cString,
+  decodeAxisPositions,
+  decodeExecMode,
   decodePlcLayout,
   LOGIN,
   plcMemoryRequest,
+  RUN_INFO,
+  u16,
   type ControlVersion,
   type PlcLayout,
 } from './lsv2Protocol.js';
@@ -39,7 +43,14 @@ export class Lsv2PlcReader {
     readonly version: ControlVersion,
     /** The PLC memory regions from R_PR. Null when the control did not report them: then every read is refused. */
     readonly layout: PlcLayout | null,
+    /** The raw answer to R_PR, or null */
+    readonly systemParameters: Buffer | null = null,
   ) {}
+
+  /** The SSH host key fingerprint of the control, when the reader goes through an SSH tunnel */
+  get hostKey(): string | undefined {
+    return this.connection.hostKey;
+  }
 
   get isOpen(): boolean {
     return this.connection.isOpen;
@@ -61,6 +72,22 @@ export class Lsv2PlcReader {
     const bytes = await this.connection.request('R_MB', plcMemoryRequest(address, length), 'S_MB');
     if (bytes.length > length) throw new Error(`R_MB: the control gave ${bytes.length} bytes, but Chatter asked for ${length}`);
     return { address, length, bytes, short: bytes.length < length };
+  }
+
+  /** R_RI 23, for example AUTOMATIC. Run info that reads only. */
+  async readExecMode(): Promise<string> {
+    return decodeExecMode(await this.connection.request('R_RI', u16(RUN_INFO.EXEC_STATE), 'S_RI'));
+  }
+
+  /** R_RI 22: the axis positions, as the control writes them. Run info that reads only. */
+  async readAxisPositions(): Promise<Record<string, string>> {
+    return decodeAxisPositions(await this.connection.request('R_RI', u16(RUN_INFO.AXIS_POSITIONS), 'S_RI'));
+  }
+
+  /** Log out of every login (an empty A_LO). Then the reader reads no PLC memory. */
+  async logout(): Promise<void> {
+    this.plcDebugStream = null;
+    await this.connection.request('A_LO', Buffer.alloc(0), 'T_OK');
   }
 
   close(): void {
@@ -97,7 +124,7 @@ export async function openPlcReader(
   await connection.connect();
   try {
     const { version, systemParameters } = await startInspectSession(connection, options);
-    return new Lsv2PlcReader(connection, version, systemParameters ? decodePlcLayout(systemParameters) : null);
+    return new Lsv2PlcReader(connection, version, systemParameters ? decodePlcLayout(systemParameters) : null, systemParameters);
   } catch (error) {
     connection.close();
     throw error;

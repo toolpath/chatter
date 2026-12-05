@@ -49,6 +49,7 @@ export const LOGIN = {
 
 /** R_RI (run info) parameters, u16. The run values need the DNC login. */
 export const RUN_INFO = {
+  AXIS_POSITIONS: 22,
   EXEC_STATE: 23,
   SELECTED_PGM: 24,
   OVERRIDE: 25,
@@ -323,6 +324,19 @@ export function decodeExecMode(payload: Buffer): string {
   needLength(payload, 2, 'execution mode');
   const code = payload.readUInt16BE(0);
   return EXEC_MODES[code] ?? `UNKNOWN_${code}`;
+}
+
+/** R_RI 22: [byte][i8 axis count][the values, each with a null byte][the axis names, each with a null byte] */
+export function decodeAxisPositions(payload: Buffer): Record<string, string> {
+  if (payload.length < 2) return {};
+  const count = Math.max(0, payload.readInt8(1));
+  const strings = nullSeparated(payload.subarray(2));
+  const axes: Record<string, string> = {};
+  for (let index = 0; index < count && index < strings.length; index++) {
+    if (strings[index] === '') continue;
+    axes[strings[count + index] || `axis${index}`] = strings[index].trim();
+  }
+  return axes;
 }
 
 /** R_RI 26 */
