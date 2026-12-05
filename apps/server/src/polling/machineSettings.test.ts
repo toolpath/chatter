@@ -10,7 +10,7 @@ import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { SiemensConnector } from '../machines/siemens/SiemensConnector.js';
-import { HeidenhainConnector } from '../machines/heidenhain/HeidenhainConnector.js';
+import { HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import {
   applyBrotherUpdate, applyFanucUpdate, applyHaasUpdate, applyHeidenhainUpdate, applyMTConnectUpdate, applySiemensUpdate,
@@ -123,6 +123,38 @@ describe('HEIDENHAIN settings', () => {
     expect(update).toMatchObject({ lsv2Port: 19001, name: 'T' });
     expect(update).not.toHaveProperty('opcuaPort');
     expect(update).not.toHaveProperty('focasPort');
+  });
+
+  describe('the saved SSH host key of the control', () => {
+    const HOST_KEY = 'SHA256:saved';
+    let connector: HeidenhainConnector;
+    let forgotten: number;
+
+    beforeEach(() => {
+      connector = new HeidenhainConnector({ name: 'T', host: HOST, sshTunnel: true, sshPort: 22, sshHostKey: HOST_KEY });
+      forgotten = 0;
+      connector.on(SSH_HOST_KEY_FORGOTTEN, () => forgotten++);
+    });
+
+    it('is forgotten when the IP address changes, because a different device can answer there', () => {
+      applyHeidenhainUpdate(connector, { host: '192.168.1.99' });
+      expect(connector.getStatus().sshHostKey).toBe('');
+      expect(forgotten).toBe(1);
+    });
+
+    it('is forgotten when the SSH port changes', () => {
+      applyHeidenhainUpdate(connector, { sshPort: 2222 });
+      expect(connector.getStatus().sshHostKey).toBe('');
+      expect(forgotten).toBe(1);
+    });
+
+    it('stays when the address comes back the same, or when other settings change', () => {
+      applyHeidenhainUpdate(connector, {
+        host: HOST, sshPort: 22, name: 'Renamed', sshUser: 'operator', sshPassword: 'p', lsv2Port: 19001, ftpPort: 2121,
+      });
+      expect(connector.getStatus().sshHostKey).toBe(HOST_KEY);
+      expect(forgotten).toBe(0);
+    });
   });
 
   it('connects again on a new port', () => {

@@ -5,7 +5,7 @@ import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector, type TrustCertificateResult } from '../machines/siemens/SiemensConnector.js';
-import { HeidenhainConnector, SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
+import { HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import { MachineRegistry, type ConnectorClass } from './MachineRegistry.js';
 import { PollScheduler, type ReconnectResult } from './PollScheduler.js';
@@ -385,6 +385,10 @@ export class HardwarePoller extends EventEmitter {
       connector.on(SSH_HOST_KEY_LEARNED, (hostKey: string) => {
         this.repository.update('heidenhain', connector.id, { sshHostKey: hostKey });
         log.info('Saved the SSH host key of the control', { machine: connector.id, hostKey });
+      });
+      connector.on(SSH_HOST_KEY_FORGOTTEN, () => {
+        this.repository.update('heidenhain', connector.id, { sshHostKey: '' });
+        log.info('Forgot the SSH host key of the control', { machine: connector.id });
       });
     }
     this.registry.add(connector);

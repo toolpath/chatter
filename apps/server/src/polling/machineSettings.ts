@@ -334,6 +334,11 @@ export function applySiemensUpdate(connector: SiemensConnector, updates: Siemens
 }
 
 export function applyHeidenhainUpdate(connector: HeidenhainConnector, updates: HeidenhainMachineUpdate): void {
+  // A different device can answer at a new address, so its host key is not the trusted one, as for a Siemens certificate.
+  // The next SSH connection trusts the key that it gets there, as at the first connection.
+  const addressChanged = (updates.host !== undefined && updates.host !== connector.host)
+    || (updates.sshPort !== undefined && updates.sshPort !== connector.sshPort);
+  if (addressChanged) connector.forgetSshHostKey();
   applyCommonUpdate(connector, updates);
   const ssh = {
     enabled: updates.sshTunnel,

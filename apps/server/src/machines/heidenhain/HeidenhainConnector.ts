@@ -32,6 +32,9 @@ export interface SshSettings {
 /** Emitted with the fingerprint when the first SSH connection learns the host key. The poller saves it. */
 export const SSH_HOST_KEY_LEARNED = 'sshHostKeyLearned';
 
+/** Emitted when Chatter forgets the saved host key, for example at a new address. The poller saves the empty key. */
+export const SSH_HOST_KEY_FORGOTTEN = 'sshHostKeyForgotten';
+
 /** The alarm of the poll: undefined fields when Chatter cannot tell */
 interface AlarmValues {
   alarm?: boolean;
@@ -296,6 +299,16 @@ export class HeidenhainConnector extends BaseMachineConnector {
     for (const [key, value] of Object.entries(settings) as [keyof SshSettings, SshSettings[keyof SshSettings] | undefined][]) {
       if (value !== undefined) (this.ssh as unknown as Record<string, unknown>)[key] = value;
     }
+    this.disconnect();
+  }
+
+  /**
+   * Forget the saved host key, and tell the poller to save that. The next SSH connection trusts the key that it gets,
+   * as at the first connection.
+   */
+  forgetSshHostKey(): void {
+    this.ssh.hostKey = '';
+    this.emit(SSH_HOST_KEY_FORGOTTEN);
     this.disconnect();
   }
 

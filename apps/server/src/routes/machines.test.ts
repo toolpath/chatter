@@ -4,6 +4,7 @@ import { loggedInAuth } from '../auth/testSupport.js';
 import type { Auth } from '../auth/Auth.js';
 import type { UserAccounts } from '../auth/userAccounts.js';
 import { Focas } from '../machines/fanuc/focas.js';
+import { SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
 import { HardwarePoller } from '../polling/poller.js';
 import { applySchema } from '../storage/schema.js';
 import type { AddMachineRequest } from '../types/index.js';
@@ -323,6 +324,18 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
 
       expect(res.status).toBe(400);
       expect(await errorOf(res)).toMatch(/^Type the SSH password again\. /);
+    });
+
+    it('forgets the saved SSH host key with a new IP address, also in the database, as it forgets a Siemens certificate', async () => {
+      const id = await addMachine(TNC);
+      poller.getConnector(id)!.emit(SSH_HOST_KEY_LEARNED, 'SHA256:saved');
+      expect(db.prepare('SELECT ssh_host_key FROM heidenhain_machines WHERE id = ?').get(id)).toEqual({ ssh_host_key: 'SHA256:saved' });
+
+      const res = await update(id, { host: NEW_HOST });
+
+      expect(res.status).toBe(200);
+      expect(db.prepare('SELECT ssh_host_key FROM heidenhain_machines WHERE id = ?').get(id)).toEqual({ ssh_host_key: '' });
+      expect(sshStatus(id)).toMatchObject({ sshHostKey: '' });
     });
 
     it('changes the IP address and the SSH port when no SSH secret is saved', async () => {
