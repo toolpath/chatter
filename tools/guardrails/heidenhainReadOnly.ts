@@ -4,7 +4,10 @@
 // - no write-type LSV2 command name,
 // - no module that writes files, starts processes or opens other connections,
 // - the socket modules and ssh2 only in the files that need them, and only the ssh2 Client methods of a list,
-// - a write to a stream only in the one file that sends the telegrams of encodeRequest, and in the fake controls.
+// - a write to a stream only in the one file that sends the telegrams of encodeRequest, and in the fake controls,
+// - the wide PLC survey table (plcSurveyReads.ts) in no file of the connector, and no other PLC read table.
+// recorderViolations checks the read-only PLC recorder in apps/server/scripts: it may write its own files, but it
+// opens no connection and starts no process itself. It reads the control only through openPlcReader.
 import ts from 'typescript';
 
 export interface ReadOnlyViolation {
@@ -19,6 +22,9 @@ export const TRANSPORT_FILE = 'lsv2Transport.ts';
 export const CONNECTION_FILE = 'lsv2Client.ts';
 /** The fake controls of the tests. They answer telegrams, so they write. No source file of Chatter imports them. */
 export const TEST_SUPPORT_FILE = 'testSupport.ts';
+
+/** The only files that may make a PLC read table (plcReadTable): PLC_READS, and PLC_SURVEY_READS of the recorder */
+export const TABLE_FILES = ['plcReads.ts', 'plcSurveyReads.ts'];
 
 /** The source files that the check reads: not the test files, because the refusal tests must name what is refused */
 export function isConnectorSource(file: string): boolean {
@@ -62,24 +68,12 @@ export function readOnlyViolations(
   text: string,
   sshClientMethods: Readonly<Record<string, readonly string[] | null>> = SSH_CLIENT_METHODS,
 ): ReadOnlyViolation[] {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
-  const violations: ReadOnlyViolation[] = [];
-  const report = (node: ts.Node, rule: string) => {
-    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
-    violations.push({ line: line + 1, rule, text: text.split('\n')[line].trim() });
-  };
+  const { source, violations, report } = checker(file, text);
   const name = file.split('/').at(-1)!;
 
   const ssh2Exports = new Map<string, string>();
   visit(source, node => {
-    // Every LSV2 C_xx command changes the control (send or delete a file, set a parameter, the clock or PLC memory,
-    // press a key, lock the keyboard), except C_CC, and the encoder lets C_CC set only the telegram size.
-    const isText = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node);
-    if (isText && /\bC_(?!CC\b)[A-Z]{2}\b/.test(node.text)) report(node, 'write-type LSV2 command');
-    if (ts.isIdentifier(node) && /^C_(?!CC$)[A-Z]{2}$/.test(node.text)) report(node, 'write-type LSV2 command');
-    if (ts.isIdentifier(node) && node.text === 'encodeAnswer' && name !== TEST_SUPPORT_FILE) {
-      report(node, 'encodeAnswer outside testSupport.ts');
-    }
+    checkNames(node, name, report);
     checkImport(node, name, report, ssh2Exports);
     checkWrite(node, name, report);
   });
@@ -88,6 +82,29 @@ export function readOnlyViolations(
 }
 
 type Report = (node: ts.Node, rule: string) => void;
+
+/** The syntax tree of the file, and a report that adds a violation with the line of the node */
+function checker(file: string, text: string): { source: ts.SourceFile; violations: ReadOnlyViolation[]; report: Report } {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const violations: ReadOnlyViolation[] = [];
+  const report: Report = (node, rule) => {
+    const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line;
+    violations.push({ line: line + 1, rule, text: text.split('\n')[line].trim() });
+  };
+  return { source, violations, report };
+}
+
+/** A write-type LSV2 command, encodeAnswer outside the fake controls, and plcReadTable outside TABLE_FILES */
+function checkNames(node: ts.Node, file: string, report: Report): void {
+  // Every LSV2 C_xx command changes the control (send or delete a file, set a parameter, the clock or PLC memory,
+  // press a key, lock the keyboard), except C_CC, and the encoder lets C_CC set only the telegram size.
+  const isText = ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateMiddle(node) || ts.isTemplateTail(node);
+  if (isText && /\bC_(?!CC\b)[A-Z]{2}\b/.test(node.text)) report(node, 'write-type LSV2 command');
+  if (!ts.isIdentifier(node)) return;
+  if (/^C_(?!CC$)[A-Z]{2}$/.test(node.text)) report(node, 'write-type LSV2 command');
+  if (node.text === 'encodeAnswer' && file !== TEST_SUPPORT_FILE) report(node, 'encodeAnswer outside testSupport.ts');
+  if (node.text === 'plcReadTable' && !TABLE_FILES.includes(file)) report(node, `plcReadTable outside ${TABLE_FILES.join(' and ')}`);
+}
 
 function visit(node: ts.Node, callback: (node: ts.Node) => void): void {
   callback(node);
@@ -104,12 +121,23 @@ function moduleOf(node: ts.Node): ts.Expression | undefined {
   return undefined;
 }
 
-function checkImport(node: ts.Node, file: string, report: Report, ssh2Exports: Map<string, string>): void {
+/** The module that the node imports (without node:), or undefined. A type import imports nothing. */
+function importedModule(node: ts.Node, report: Report): string | undefined {
   const specifier = moduleOf(node);
-  if (!specifier) return;
-  if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return;
-  if (!ts.isStringLiteralLike(specifier)) return report(node, 'import with a computed name');
-  const module = specifier.text.replace(/^node:/, '');
+  if (!specifier) return undefined;
+  if (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly) return undefined;
+  if (!ts.isStringLiteralLike(specifier)) {
+    report(node, 'import with a computed name');
+    return undefined;
+  }
+  return specifier.text.replace(/^node:/, '');
+}
+
+const isModule = (module: string, name: string) => new RegExp(`(^|/)${name}(\\.[a-z]+)?$`).test(module);
+
+function checkImport(node: ts.Node, file: string, report: Report, ssh2Exports: Map<string, string>): void {
+  const module = importedModule(node, report);
+  if (module === undefined) return;
   const rule = moduleRule(module, file);
   if (rule) return report(node, rule);
   if (module !== 'ssh2') return;
@@ -122,7 +150,9 @@ function moduleRule(module: string, file: string): string | undefined {
   if (FORBIDDEN_MODULES.has(module)) return `import of ${module}`;
   const limited = LIMITED_MODULES[module];
   if (limited && !(file in limited)) return `import of ${module} outside ${Object.keys(limited).join(' and ')}`;
-  if (/(^|\/)testSupport(\.[a-z]+)?$/.test(module) && file !== TEST_SUPPORT_FILE) return 'import of testSupport';
+  if (isModule(module, 'testSupport') && file !== TEST_SUPPORT_FILE) return 'import of testSupport';
+  // The wide survey table is for the PLC recorder only: the connector reads only PLC_READS
+  if (isModule(module, 'plcSurveyReads')) return 'import of plcSurveyReads: only the PLC recorder reads it';
   return undefined;
 }
 
@@ -272,11 +302,17 @@ function checkOpenFlag(call: ts.CallExpression, report: Report): void {
   if (!flag || !ts.isStringLiteralLike(flag) || flag.text !== 'r') report(call, "open() only with the flag 'r'");
 }
 
-function checkWrite(node: ts.Node, file: string, report: Report): void {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+/** The method of a call that sends bytes to a stream, or undefined */
+function streamWrite(node: ts.Node): string | undefined {
+  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return undefined;
   const method = node.expression.name.text;
-  if (!WRITE_METHODS.has(method) || (method === 'end' && node.arguments.length === 0)) return;
-  if (file === TEST_SUPPORT_FILE) return;
+  if (!WRITE_METHODS.has(method) || (method === 'end' && node.arguments.length === 0)) return undefined;
+  return method;
+}
+
+function checkWrite(node: ts.Node, file: string, report: Report): void {
+  const method = streamWrite(node);
+  if (!method || !ts.isCallExpression(node) || file === TEST_SUPPORT_FILE) return;
   if (file === CONNECTION_FILE && method === 'write' && writesEncodedRequest(node) && importsEncodeRequest(node.getSourceFile())) return;
   report(node, `.${method}() to a stream: only socket.write(telegram) of encodeRequest in ${CONNECTION_FILE}`);
 }
@@ -323,6 +359,32 @@ function importsEncodeRequest(source: ts.SourceFile): boolean {
     }
   });
   return imported && !declared;
+}
+
+/** The modules that open a connection or start a process: the PLC recorder imports none of them */
+const RECORDER_FORBIDDEN_MODULES = new Set([...FORBIDDEN_MODULES, 'net', 'ssh2'].filter(module => !module.startsWith('fs')));
+
+/** The scripts of the PLC recorder in apps/server/scripts, and their modules, but not their tests */
+export function isRecorderSource(file: string): boolean {
+  return /^heidenhain-plc(-[a-z-]+|\/[A-Za-z]+)\.ts$/.test(file) && !/\.test\.ts$/.test(file);
+}
+
+/**
+ * The lines of a PLC recorder script that could reach the control other than through openPlcReader (whose encoder
+ * sends only reads), or write to a stream. It may write its own files (fs). `file` is the path in apps/server/scripts.
+ */
+export function recorderViolations(file: string, text: string): ReadOnlyViolation[] {
+  const { source, violations, report } = checker(file, text);
+  visit(source, node => {
+    checkNames(node, file, report);
+    const module = importedModule(node, report);
+    if (module !== undefined && RECORDER_FORBIDDEN_MODULES.has(module)) report(node, `import of ${module} in the PLC recorder`);
+    if (module !== undefined && isModule(module, 'testSupport')) report(node, 'import of testSupport');
+    if (module !== undefined && isModule(module, 'lsv2Transport')) report(node, 'import of lsv2Transport in the PLC recorder: use openPlcReader');
+    const method = streamWrite(node);
+    if (method) report(node, `.${method}() to a stream in the PLC recorder`);
+  });
+  return violations.sort((a, b) => a.line - b.line);
 }
 
 /** The commands in "READ_ONLY_COMMANDS = [...]" of lsv2Protocol.ts */

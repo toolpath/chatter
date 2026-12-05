@@ -21,10 +21,13 @@ import {
   CONNECTION_FILE,
   constantIn,
   isConnectorSource,
+  isRecorderSource,
   loginNamesIn,
   readOnlyCommandsIn,
   readOnlyViolations,
+  recorderViolations,
   SSH_CLIENT_METHODS,
+  TABLE_FILES,
   TEST_SUPPORT_FILE,
   TRANSPORT_FILE,
 } from './heidenhainReadOnly';
@@ -143,7 +146,7 @@ describe('HEIDENHAIN read-only', () => {
   const protocol = read(`${folder}/lsv2Protocol.ts`);
 
   it('finds the source files of the connector', () => {
-    expect(sources).toEqual(expect.arrayContaining(['lsv2Protocol.ts', CONNECTION_FILE, TRANSPORT_FILE, 'lsv2PlcReader.ts', 'plcReads.ts', TEST_SUPPORT_FILE]));
+    expect(sources).toEqual(expect.arrayContaining(['lsv2Protocol.ts', CONNECTION_FILE, TRANSPORT_FILE, 'lsv2PlcReader.ts', ...TABLE_FILES, TEST_SUPPORT_FILE]));
   });
 
   it.each(sources)('%s has no write-type LSV2 command, no write to a file or stream, and only the allowed SSH calls', file => {
@@ -159,6 +162,26 @@ describe('HEIDENHAIN read-only', () => {
   it('lets the encoder log in only as INSPECT, DNC and PLCDEBUG, with no password', () => {
     expect(loginNamesIn(protocol)).toEqual(['INSPECT', 'DNC', 'PLCDEBUG']);
     expect(constantIn(protocol, 'ALLOWED_LOGINS')).toBe('new Set<string>(Object.values(LOGIN).map(name => `${name}\\0`))');
+  });
+
+  // The wide survey table is only for the PLC recorder in apps/server/scripts. The check of each source file above
+  // refuses an import of plcSurveyReads in the connector, and plcReadTable outside these two files.
+  it('lets only plcReads.ts (PLC_READS) and plcSurveyReads.ts (PLC_SURVEY_READS) make a PLC read table', () => {
+    expect(TABLE_FILES).toEqual(['plcReads.ts', 'plcSurveyReads.ts']);
+  });
+
+  // The PLC recorder may write its own files, but it reaches the control only through openPlcReader
+  const scripts = 'apps/server/scripts';
+  const recorderSources = (readdirSync(join(ROOT, scripts), { recursive: true }) as string[]).filter(isRecorderSource);
+
+  it('finds the scripts of the PLC recorder', () => {
+    expect(recorderSources).toEqual(expect.arrayContaining([
+      'heidenhain-plc-record.ts', 'heidenhain-plc-diff.ts', 'heidenhain-plc/recorder.ts', 'heidenhain-plc/diff.ts',
+    ]));
+  });
+
+  it.each(recorderSources)('%s opens no connection and starts no process itself, and writes to no stream', file => {
+    expect(recorderViolations(file, read(`${scripts}/${file}`))).toEqual([]);
   });
 
   it('lets the SSH tunnel only connect, forward the LSV2 port and close', () => {

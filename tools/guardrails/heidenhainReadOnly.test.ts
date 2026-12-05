@@ -4,7 +4,9 @@ import {
   isConnectorSource,
   loginNamesIn,
   readOnlyCommandsIn,
+  isRecorderSource,
   readOnlyViolations,
+  recorderViolations,
   SSH_CLIENT_METHODS,
 } from './heidenhainReadOnly';
 
@@ -209,6 +211,83 @@ describe('readOnlyViolations', () => {
 
   it('gives the line of each finding', () => {
     expect(readOnlyViolations('lsv2Client.ts', "ok;\nimport fs from 'fs';")).toEqual([{ line: 2, rule: 'import of fs', text: "import fs from 'fs';" }]);
+  });
+});
+
+describe('the PLC read tables', () => {
+  it('finds an import of the survey table in each source file of the connector, also the reader and the fake controls', () => {
+    for (const file of ['HeidenhainConnector.ts', 'lsv2PlcReader.ts', 'lsv2Client.ts', 'plcReads.ts', 'testSupport.ts']) {
+      expect(rules("import { PLC_SURVEY_READS } from './plcSurveyReads.js';", file)).toEqual(['import of plcSurveyReads: only the PLC recorder reads it']);
+      expect(rules("export * from './plcSurveyReads';", file)).toEqual(['import of plcSurveyReads: only the PLC recorder reads it']);
+      expect(rules("const survey = await import('./plcSurveyReads.js');", file)).toEqual(['import of plcSurveyReads: only the PLC recorder reads it']);
+    }
+  });
+
+  it('allows a type import of the survey module', () => {
+    expect(rules("import type { SurveyChunk } from './plcSurveyReads.js';")).toEqual([]);
+  });
+
+  it('allows plcReadTable only in plcReads.ts and plcSurveyReads.ts, so that no other table exists', () => {
+    const table = "const T = plcReadTable('T', [{ name: 'all', region: 'word', address: 64, length: 100000 }]);";
+    expect(rules(table, 'plcReads.ts')).toEqual([]);
+    expect(rules(`import { plcReadTable } from './plcReads.js';\n${table}`, 'plcSurveyReads.ts')).toEqual([]);
+    expect(rules(`import { plcReadTable } from './plcReads.js';\n${table}`, 'HeidenhainConnector.ts'))
+      .toEqual(['plcReadTable outside plcReads.ts and plcSurveyReads.ts', 'plcReadTable outside plcReads.ts and plcSurveyReads.ts']);
+  });
+});
+
+describe('recorderViolations', () => {
+  const recorder = (text: string, file = 'heidenhain-plc-record.ts') => recorderViolations(file, text).map(violation => violation.rule);
+
+  /** Like the recorder: files, the keyboard, and the PLC reader with the survey table */
+  const RECORDER = `
+import { appendFileSync, readFileSync, writeFileSync } from 'fs';
+import { createInterface } from 'readline';
+import { openPlcReader } from '../src/machines/heidenhain/lsv2PlcReader.js';
+import type { SshTunnelOptions } from '../src/machines/heidenhain/lsv2Transport.js';
+import { PLC_SURVEY_READS } from '../src/machines/heidenhain/plcSurveyReads.js';
+const reader = await openPlcReader(options, undefined, PLC_SURVEY_READS);
+writeFileSync('index.json', text); appendFileSync('events.jsonl', line);
+createInterface({ input: process.stdin }).on('line', mark).close();
+`;
+
+  it('allows the recorder: files, the keyboard, and the PLC reader with the survey table', () => {
+    expect(recorder(RECORDER)).toEqual([]);
+  });
+
+  it('finds an import of a module that opens a connection or starts a process, in each form', () => {
+    for (const module of ['ssh2', 'net', 'node:net', 'child_process', 'node:child_process', 'tls', 'dgram', 'http', 'https', 'http2', 'worker_threads', 'cluster', 'module']) {
+      const name = module.replace(/^node:/, '');
+      expect(recorder(`import x from '${module}';`), module).toEqual([`import of ${name} in the PLC recorder`]);
+    }
+    expect(recorder("const { Client } = require('ssh2');")).toEqual(['import of ssh2 in the PLC recorder']);
+    expect(recorder("const net = await import('node:net');")).toEqual(['import of net in the PLC recorder']);
+    expect(recorder('await import(name);')).toEqual(['import with a computed name']);
+  });
+
+  it('finds a value import of the transport: the recorder opens its connection only through openPlcReader', () => {
+    expect(recorder("import { openSshTunnel } from '../src/machines/heidenhain/lsv2Transport.js';"))
+      .toEqual(['import of lsv2Transport in the PLC recorder: use openPlcReader']);
+  });
+
+  it('finds a write to a stream, a write-type LSV2 command, the fake controls and a new read table', () => {
+    expect(recorder('socket.write(bytes);')).toEqual(['.write() to a stream in the PLC recorder']);
+    expect(recorder('stream.end(bytes); source.pipe(target);')).toEqual(['.end() to a stream in the PLC recorder', '.pipe() to a stream in the PLC recorder']);
+    expect(recorder("request('C_MB', payload);")).toEqual(['write-type LSV2 command']);
+    expect(recorder("import { onlyReads } from '../src/machines/heidenhain/testSupport.js';")).toEqual(['import of testSupport']);
+    expect(recorder('encodeAnswer(x);')).toEqual(['encodeAnswer outside testSupport.ts']);
+    expect(recorder("plcReadTable('ALL', [])")).toEqual(['plcReadTable outside plcReads.ts and plcSurveyReads.ts']);
+  });
+
+  it('allows a close with no bytes', () => {
+    expect(recorder('keyboard.close(); stream.end();')).toEqual([]);
+  });
+});
+
+describe('isRecorderSource', () => {
+  it('takes the scripts of the PLC recorder and their modules, not the tests and not the probe', () => {
+    expect(['heidenhain-plc-record.ts', 'heidenhain-plc-diff.ts', 'heidenhain-plc/recorder.ts', 'heidenhain-plc/diff.ts'].every(isRecorderSource)).toBe(true);
+    expect(['heidenhain-plc/recorder.test.ts', 'heidenhain-probe.ts', 'other.ts', 'tsconfig.json'].some(isRecorderSource)).toBe(false);
   });
 });
 

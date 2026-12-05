@@ -32,6 +32,13 @@ Tests that keep the guardrails in [AGENTS.md](../../AGENTS.md#guardrails):
   - a call on the ssh2 `Client` that is not in `SSH_CLIENT_METHODS` (today `connect`, `forwardOut`, `on`, `end` and `destroy`), and each use of the client that the check cannot follow (an alias, `client['x']`, the client as an argument). So the tunnel runs no command (`exec`, `shell`, `subsys`) and moves no file (`sftp`).
   - a `.write(`, `.writev(`, `.pipe(` or `.end(` with bytes, except `socket.write(telegram)` in `lsv2Client.ts`, where `telegram` is only `const telegram = encodeRequest(...)` and `encodeRequest` comes from `./lsv2Protocol.js`, and except in `testSupport.ts`.
   - `encodeAnswer` (it can build any `S_` or `T_` telegram) outside `testSupport.ts`, and an import of `testSupport` in a source file of Chatter.
+  - an import of `plcSurveyReads` (the wide survey table `PLC_SURVEY_READS` of the PLC recorder), in each source file of the folder. A type import is allowed. So the connector reads only `PLC_READS`.
+  - `plcReadTable` outside `plcReads.ts` and `plcSurveyReads.ts`. The encoder takes only a table that `plcReadTable` made, so no other table of PLC addresses can exist.
+
+  The check also reads the scripts of the read-only PLC recorder in `apps/server/scripts` (`heidenhain-plc-*.ts` and `heidenhain-plc/*.ts`, but not their tests). They may write their own files (`fs`). The check finds:
+  - an import of `ssh2`, `net`, `child_process`, `tls`, `dgram`, `http`, `https`, `http2`, `worker_threads`, `cluster` or `module`, in each form, and an import with a computed name. So the recorder opens no connection and starts no process itself.
+  - an import of `lsv2Transport` that is not a type import. The recorder reaches the control only through `openPlcReader`, so the encoder of Chatter refuses each command that is not a read.
+  - a `.write(`, `.writev(`, `.pipe(` or `.end(` with bytes, a write-type LSV2 command, `encodeAnswer`, an import of `testSupport`, and `plcReadTable`.
 
   `READ_ONLY_COMMANDS` in `lsv2Protocol.ts` is exactly `A_LG`, `A_LO`, `C_CC`, `R_VR`, `R_PR`, `R_RI` and `R_MB`, and `ALLOWED_COMMANDS` is made only from it. `LOGIN` holds exactly `INSPECT`, `DNC` and `PLCDEBUG`, and `ALLOWED_LOGINS` is made only from it.
 
