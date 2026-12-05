@@ -39,7 +39,8 @@ export interface SshTunnelOptions {
 export type SshFailure = 'unreachable' | 'timeout' | 'auth' | 'hostKey' | 'key' | 'forward' | 'closed';
 
 export class SshTunnelError extends Error {
-  constructor(readonly failure: SshFailure, message: string) {
+  /** presentedHostKey: for a changed host key, the fingerprint that the control shows now */
+  constructor(readonly failure: SshFailure, message: string, readonly presentedHostKey?: string) {
     super(message);
     this.name = 'SshTunnelError';
   }
@@ -191,7 +192,7 @@ function describeSshError(error: Error & { level?: string; code?: string }, cont
   if (options.hostKey && seenHostKey && seenHostKey !== options.hostKey) {
     return new SshTunnelError('hostKey', `The SSH host key of the control changed: Chatter saved ${options.hostKey}, `
       + `the control now shows ${seenHostKey}. If the control was replaced or its software reinstalled, `
-      + 'an admin can forget the saved host key in the machine settings. Otherwise, check the network.');
+      + 'an admin can trust the new host key on the machine page. Otherwise, check the network.', seenHostKey);
   }
   if (error.level === 'client-authentication') {
     const accepts = offered?.filter(method => method !== 'none') ?? [];

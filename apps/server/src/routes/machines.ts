@@ -7,7 +7,7 @@ import { requirePermission } from '../auth/authRoutes.js';
 import { addAuditDetail } from '../logging/audit.js';
 import { checkedJson } from './checks.js';
 import { notFound } from './responses.js';
-import { addMachineSchema, scanPortSchema, trustCertificateSchema, updateMachineSchema } from './schemas.js';
+import { addMachineSchema, scanPortSchema, trustCertificateSchema, trustHostKeySchema, updateMachineSchema } from './schemas.js';
 import type { ToolSyncErrorBody } from '../types/index.js';
 
 const NOT_SIEMENS = 'Only a Siemens machine has an OPC UA certificate.';
@@ -121,6 +121,23 @@ export function machineRoutes(poller: HardwarePoller) {
         case 'forgotten': return c.json(poller.getMachine(id));
         case 'not-found': return notFound(c);
         case 'not-siemens': return c.json({ error: NOT_SIEMENS }, 400);
+      }
+    })
+
+    // An Admin trusts the new SSH host key of a HEIDENHAIN control, as the OPC UA certificate of a Siemens control. The body
+    // has the fingerprint that the status showed, so the Admin trusts only the key that they checked.
+    .post('/machine/:id/ssh/trust-host-key', canManageMachines, checkedJson(trustHostKeySchema), c => {
+      const { hostKey } = c.req.valid('json');
+      addAuditDetail(c, 'hostKey', hostKey);
+      const id = c.req.param('id');
+      switch (poller.trustHeidenhainHostKey(id, hostKey)) {
+        case 'trusted': return c.json(poller.getMachine(id));
+        case 'not-found': return notFound(c);
+        case 'not-heidenhain': return c.json({ error: 'Only a HEIDENHAIN machine has an SSH host key.' }, 400);
+        case 'stale':
+          return c.json({ error: 'The host key of the control changed again. Chatter trusted nothing. Check the new key, then trust it.' }, 409);
+        case 'nothing-to-trust':
+          return c.json({ error: 'The control shows no new host key now, so there is nothing to trust.' }, 409);
       }
     })
 

@@ -4,6 +4,7 @@ import { applyHeidenhainUpdate } from '../../polling/machineSettings.js';
 import { HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED } from './HeidenhainConnector.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import type { Lsv2ConnectionOptions, Lsv2Session } from './lsv2Client.js';
+import { SshTunnelError } from './lsv2Transport.js';
 import {
   controlFamily, Lsv2Refused, type ControlFamily, type ControlVersion, type NcError, type Overrides, type ProgramStack, type SpindleTool,
 } from './lsv2Protocol.js';
@@ -300,6 +301,72 @@ describe('HeidenhainConnector with the SSH tunnel', () => {
       expect(learned).not.toHaveBeenCalled();
       expect(connector.getStatus()).toMatchObject({ connected: false, sshHostKey: '' });
       expect(connector.checkConnection()).toBe(false);
+    });
+  });
+
+  describe('a changed host key', () => {
+    const changed = (presented = 'SHA256:new') => new SshTunnelError('hostKey', `The SSH host key of the control changed: ${presented}`, presented);
+
+    it('shows the key that the control presents, and trusts nothing', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+      const learned = vi.fn();
+      connector.on(SSH_HOST_KEY_LEARNED, learned);
+      openSession.mockRejectedValue(changed());
+
+      const status = await connector.poll();
+
+      expect(status).toMatchObject({ connected: false, sshHostKey: 'SHA256:old', sshHostKeyChanged: { presentedHostKey: 'SHA256:new' } });
+      expect(learned).not.toHaveBeenCalled();
+    });
+
+    it('lets an Admin trust exactly the presented key; then the next connection asks for that key', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+      const learned = vi.fn();
+      connector.on(SSH_HOST_KEY_LEARNED, learned);
+      openSession.mockRejectedValueOnce(changed());
+      await connector.poll();
+
+      expect(connector.trustSshHostKey('SHA256:other')).toBe('stale');
+      expect(connector.getStatus().sshHostKey).toBe('SHA256:old');
+      expect(connector.trustSshHostKey('SHA256:new')).toBe('trusted');
+
+      expect(learned).toHaveBeenCalledWith('SHA256:new');
+      expect(connector.getStatus().sshHostKeyChanged).toBeUndefined();
+      session.hostKey = 'SHA256:new';
+      await connector.poll();
+      expect(openSession.mock.calls.at(-1)![0].ssh?.hostKey).toBe('SHA256:new');
+    });
+
+    it('has nothing to trust when the control shows the saved key', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:first' });
+      await connector.poll();
+      expect(connector.trustSshHostKey('SHA256:first')).toBe('nothing-to-trust');
+    });
+
+    it('stops showing the presented key after a new address or a forget', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+      openSession.mockRejectedValue(changed());
+      await connector.poll();
+
+      applyHeidenhainUpdate(connector, { host: '192.168.1.99' });
+
+      expect(connector.getStatus().sshHostKeyChanged).toBeUndefined();
+      expect(connector.trustSshHostKey('SHA256:new')).toBe('nothing-to-trust');
+      await connector.poll();
+      connector.updateSshSettings({ hostKey: '' });
+      expect(connector.getStatus().sshHostKeyChanged).toBeUndefined();
+    });
+
+    it('does not show the key of a connect that ends after a disconnect, for example to the old IP address', async () => {
+      const connector = tunnelled({ sshHostKey: 'SHA256:old' });
+      let failNow: (error: Error) => void = () => {};
+      openSession.mockImplementationOnce(() => new Promise((_resolve, reject) => { failNow = reject; }));
+      const connecting = connector.connect();
+      connector.disconnect();
+      failNow(changed());
+
+      await expect(connecting).rejects.toBeInstanceOf(SshTunnelError);
+      expect(connector.getStatus().sshHostKeyChanged).toBeUndefined();
     });
   });
 

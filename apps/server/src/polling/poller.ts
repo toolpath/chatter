@@ -5,7 +5,9 @@ import { HaasConnector } from '../machines/haas/HaasConnector.js';
 import { MTConnectConnector } from '../machines/mtconnect/MTConnectConnector.js';
 import { FanucConnector } from '../machines/fanuc/FanucConnector.js';
 import { SiemensConnector, type TrustCertificateResult } from '../machines/siemens/SiemensConnector.js';
-import { HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED } from '../machines/heidenhain/HeidenhainConnector.js';
+import {
+  HeidenhainConnector, SSH_HOST_KEY_FORGOTTEN, SSH_HOST_KEY_LEARNED, type TrustHostKeyResult,
+} from '../machines/heidenhain/HeidenhainConnector.js';
 import type { BaseMachineConnector } from '../machines/BaseMachineConnector.js';
 import { MachineRegistry, type ConnectorClass } from './MachineRegistry.js';
 import { PollScheduler, type ReconnectResult } from './PollScheduler.js';
@@ -507,6 +509,22 @@ export class HardwarePoller extends EventEmitter {
     if (!connector) return 'not-found';
     if (!(connector instanceof SiemensConnector)) return 'not-siemens';
     const result = connector.trustCertificate(thumbprint);
+    if (result === 'trusted') {
+      this.scheduler.reconnect(connector);
+      this.emitStatusUpdate();
+    }
+    return result;
+  }
+
+  /**
+   * An Admin trusts the new SSH host key of a HEIDENHAIN control: the fingerprint that the status showed, as for a
+   * Siemens certificate. When it is trusted, Chatter connects to the machine now.
+   */
+  trustHeidenhainHostKey(id: string, hostKey: string): TrustHostKeyResult | 'not-found' | 'not-heidenhain' {
+    const connector = this.registry.get(id);
+    if (!connector) return 'not-found';
+    if (!(connector instanceof HeidenhainConnector)) return 'not-heidenhain';
+    const result = connector.trustSshHostKey(hostKey);
     if (result === 'trusted') {
       this.scheduler.reconnect(connector);
       this.emitStatusUpdate();

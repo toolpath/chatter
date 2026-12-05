@@ -11,6 +11,7 @@ import type {
   OpcUaSecurity,
   PollTimings,
   SiemensMachineData,
+  SshHostKeyChange,
   UploadAction,
 } from '@local-chatter/shared';
 
@@ -42,6 +43,7 @@ export type {
   OpcUaSecurity,
   SiemensMachineData,
   SiemensMachineUpdate,
+  SshHostKeyChange,
   ToolSyncErrorBody,
   ToolSyncOutcome,
   ToolSyncState,
@@ -212,6 +214,8 @@ export interface HeidenhainMachineStatus extends BaseMachineStatus {
   hasSshPrivateKey: boolean;
   hasSshPassphrase: boolean;
   sshHostKey: string;
+  /** The control shows a different host key, and Chatter refused it. An Admin can trust exactly this key. */
+  sshHostKeyChanged?: SshHostKeyChange;
   data: HeidenhainMachineData;
 }
 

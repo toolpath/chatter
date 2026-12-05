@@ -62,7 +62,8 @@ describe('LSV2 through an SSH tunnel', () => {
     expect(error.failure).toBe('hostKey');
     expect(error.message).toContain('The SSH host key of the control changed');
     expect(error.message).toContain(server!.fingerprint);
-    expect(error.message).toContain('forget the saved host key');
+    expect(error.message).toContain('trust the new host key on the machine page');
+    expect(error.presentedHostKey).toBe(server!.fingerprint);
   });
 
   it('says that the control accepts only key logins when it has no password login', async () => {

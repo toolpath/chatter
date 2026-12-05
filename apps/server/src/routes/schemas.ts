@@ -89,6 +89,12 @@ export const trustCertificateSchema = z.object({
     .regex(/^[0-9a-f]{64}$/, 'thumbprint must be the SHA-256 thumbprint: 64 hex digits'),
 }, NOT_AN_OBJECT);
 
+/** The SSH host key that the Admin saw, as OpenSSH writes it: "SHA256:" and 43 base64 characters */
+export const trustHostKeySchema = z.object({
+  hostKey: z.string({ error: 'hostKey is required' }).trim()
+    .regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'hostKey must be the SHA256 fingerprint, as "SHA256:" and 43 characters'),
+}, NOT_AN_OBJECT);
+
 export const scanPortSchema = z.object({
   host: z.string({ error: 'Host is required' }).trim().min(1, 'Host is required').pipe(ipv4),
 }, NOT_AN_OBJECT);

@@ -1,4 +1,5 @@
 import { DEFAULT_LSV2_PORT, DEFAULT_SSH_PORT, DEFAULT_SSH_USER } from '@local-chatter/shared';
+import { createLogger } from '../../logging/logger.js';
 import { BaseMachineConnector, errorMessage } from '../BaseMachineConnector.js';
 import type {
   HeidenhainMachineConfig,
@@ -9,7 +10,7 @@ import type {
 } from '../../types/index.js';
 import { executionOf, programFinished } from './heidenhainValues.js';
 import { openLsv2Session, type Lsv2Session, type OpenLsv2Session } from './lsv2Client.js';
-import type { SshTunnelOptions } from './lsv2Transport.js';
+import { SshTunnelError, type SshTunnelOptions } from './lsv2Transport.js';
 import { isUnsupported, programFileName, type NcError } from './lsv2Protocol.js';
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -34,6 +35,16 @@ export const SSH_HOST_KEY_LEARNED = 'sshHostKeyLearned';
 
 /** Emitted when Chatter forgets the saved host key, for example at a new address. The poller saves the empty key. */
 export const SSH_HOST_KEY_FORGOTTEN = 'sshHostKeyForgotten';
+
+/** What an Admin's "trust the new host key" did, as for a Siemens certificate (TrustCertificateResult) */
+export type TrustHostKeyResult =
+  | 'trusted'
+  /** The control shows a different host key from the one that the Admin saw */
+  | 'stale'
+  /** The control shows the saved host key: there is nothing to trust */
+  | 'nothing-to-trust';
+
+const log = createLogger('heidenhain');
 
 /** The alarm of the poll: undefined fields when Chatter cannot tell */
 interface AlarmValues {
@@ -67,6 +78,8 @@ export class HeidenhainConnector extends BaseMachineConnector {
   private partsFinished = 0;
   /** Counts the disconnects, so a connect that ends after a disconnect does not keep its session, as for Siemens */
   private disconnects = 0;
+  /** The host key that the control showed in place of the saved one, or null */
+  private presentedHostKey: string | null = null;
 
   constructor(config: HeidenhainMachineConfig, private readonly openSession: OpenLsv2Session = openLsv2Session) {
     super({
@@ -105,10 +118,15 @@ export class HeidenhainConnector extends BaseMachineConnector {
       }
       this.session = session;
       this.connected = true;
+      this.presentedHostKey = null;
       this.clearErrors();
       this.learnHostKey(this.session.hostKey);
     } catch (error) {
       this.connected = false;
+      // A connect that ends after a disconnect (for example to the old IP address) must not show its host key
+      if (error instanceof SshTunnelError && error.presentedHostKey && disconnects === this.disconnects) {
+        this.refusedHostKey(error.presentedHostKey);
+      }
       this.addError(`Connection failed: ${errorMessage(error, 'Unknown connection error')}`);
       throw error;
     }
@@ -137,6 +155,31 @@ export class HeidenhainConnector extends BaseMachineConnector {
     if (!this.ssh.enabled || !hostKey || this.ssh.hostKey) return;
     this.ssh.hostKey = hostKey;
     this.emit(SSH_HOST_KEY_LEARNED, hostKey);
+  }
+
+  /** Keep the refused host key for the status, and log it once for each new key */
+  private refusedHostKey(presented: string): void {
+    if (this.presentedHostKey !== presented) {
+      log.warn('The SSH host key of the control changed. Chatter did not send the login.', {
+        machine: this.id, saved: this.ssh.hostKey, presented,
+      });
+    }
+    this.presentedHostKey = presented;
+  }
+
+  /**
+   * An Admin trusts the new host key of the control. The key must be the one that the Admin saw in the status,
+   * so the Admin trusts only a key that they checked, as for a Siemens certificate. The next poll connects with it.
+   */
+  trustSshHostKey(hostKey: string): TrustHostKeyResult {
+    if (this.presentedHostKey === null) return 'nothing-to-trust';
+    if (this.presentedHostKey !== hostKey) return 'stale';
+    log.info('An Admin trusted the new SSH host key of the control', { machine: this.id, hostKey });
+    this.presentedHostKey = null;
+    this.ssh.hostKey = hostKey;
+    this.emit(SSH_HOST_KEY_LEARNED, hostKey);
+    this.disconnect();
+    return 'trusted';
   }
 
   disconnect(): void {
@@ -263,6 +306,7 @@ export class HeidenhainConnector extends BaseMachineConnector {
       hasSshPrivateKey: this.hasSshPrivateKey,
       hasSshPassphrase: this.hasSshPassphrase,
       sshHostKey: this.ssh.hostKey,
+      ...(this.presentedHostKey !== null && { sshHostKeyChanged: { presentedHostKey: this.presentedHostKey } }),
       ftpPort: this.ftpPort,
       ftpUser: this.ftpUser,
       hasFtpPassword: this.hasFtpPassword,
@@ -310,6 +354,7 @@ export class HeidenhainConnector extends BaseMachineConnector {
     for (const [key, value] of Object.entries(settings) as [keyof SshSettings, SshSettings[keyof SshSettings] | undefined][]) {
       if (value !== undefined) (this.ssh as unknown as Record<string, unknown>)[key] = value;
     }
+    if (settings.hostKey === '') this.presentedHostKey = null;
     this.disconnect();
   }
 
@@ -318,6 +363,7 @@ export class HeidenhainConnector extends BaseMachineConnector {
    * as at the first connection. With no saved key, it only disconnects, as SiemensConnector.forgetServerCertificate.
    */
   forgetSshHostKey(): void {
+    this.presentedHostKey = null;
     if (this.ssh.hostKey !== '') {
       this.ssh.hostKey = '';
       this.emit(SSH_HOST_KEY_FORGOTTEN);

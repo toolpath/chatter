@@ -296,6 +296,15 @@ export interface HeidenhainMachineData extends MachineData {
 export const DEFAULT_SSH_USER = 'user';
 export const DEFAULT_SSH_PORT = 22;
 
+/**
+ * The control showed an SSH host key that is not the saved one, so Chatter did not log in.
+ * An Admin checks the control, and then trusts the new key with POST /api/machine/:id/ssh/trust-host-key.
+ */
+export interface SshHostKeyChange {
+  /** The SHA256 fingerprint of the host key that the control shows now, as OpenSSH writes it ("SHA256:..."). The trust route takes it. */
+  presentedHostKey: string;
+}
+
 export interface HeidenhainMachine extends BaseMachine {
   type: 'heidenhain';
   lsv2Port: number;
@@ -309,6 +318,8 @@ export interface HeidenhainMachine extends BaseMachine {
   hasSshPassphrase: boolean;
   /** The SHA256 fingerprint of the control's SSH host key, saved at the first connection. Empty until then. */
   sshHostKey: string;
+  /** Set while the control shows a different host key. Chatter does not connect until an Admin trusts it. */
+  sshHostKeyChanged?: SshHostKeyChange;
   data: HeidenhainMachineData;
 }
 
