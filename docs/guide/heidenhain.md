@@ -154,5 +154,18 @@ The control writes its own log files. The SSH user `user` can read them. On this
 
 Chatter does not read these files yet. Chatter does not change them.
 
+With the PLCDEBUG login, LSV2 can also read the memory of the PLC. On this Hermle TNC7 (PLC program H366.01.04SP4),
+the PLC memory holds text that the machine maker writes for its own screens:
+
+- The path of the selected program.
+- The tool in the spindle, with its magazine and pocket.
+- The spindle state (M03/M04 or M05), the programmed spindle speed and the feed.
+- The operating mode and the version of the PLC program.
+
+Some bits in the PLC memory changed when the operator pushed NC stop. More recordings must confirm them.
+Each machine maker writes its own PLC program, so these addresses are true only for this PLC program version.
+
+Chatter does not read the PLC memory yet. Chatter never writes to the PLC.
+
 The LSV2 facts come from the open pyLSV2 project and from field notes on iTNC 530, TNC 640 and TNC7 controls.
 Check each value on your control.
