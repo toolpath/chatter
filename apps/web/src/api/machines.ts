@@ -25,6 +25,15 @@ export async function trustOpcuaCertificate(id: string, thumbprint: string): Pro
   return jsonOrThrow<Machine>(response, 'Could not trust the certificate');
 }
 
+/**
+ * An Admin trusts the new SSH host key of a HEIDENHAIN control. Send the fingerprint that the Admin saw.
+ * Throws an error with the server's reason, for example when the host key changed again.
+ */
+export async function trustSshHostKey(id: string, hostKey: string): Promise<Machine> {
+  const response = await api.machine[':id'].ssh['trust-host-key'].$post({ param: { id }, json: { hostKey } });
+  return jsonOrThrow<Machine>(response, 'Could not trust the host key');
+}
+
 /** An Admin forgets the trusted OPC UA certificate of a Siemens control. The next connect trusts the certificate that it gets. */
 export async function forgetOpcuaCertificate(id: string): Promise<Machine> {
   const response = await api.machine[':id'].opcua['forget-certificate'].$post({ param: { id } });

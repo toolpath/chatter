@@ -1051,4 +1051,20 @@ describe('MachineDetailPage', () => {
       expect(banner.compareDocumentPosition(tablist)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     });
   });
+
+  describe('a HEIDENHAIN control', () => {
+    it('shows a changed SSH host key above the tabs', () => {
+      const presentedHostKey = `SHA256:${'B'.repeat(43)}`;
+      const machine = testMachine({
+        type: 'heidenhain', lsv2Port: 19000, sshTunnel: true, sshHostKey: `SHA256:${'A'.repeat(43)}`, connected: false,
+        sshHostKeyChanged: { presentedHostKey },
+      } as never);
+      renderPage({ role: 'viewer', machine });
+
+      const banner = screen.getByRole('alert', { name: 'SSH host key changed' });
+      expect(within(banner).getByText(presentedHostKey)).toBeInTheDocument();
+      const tablist = screen.getByRole('tablist', { name: 'Machine sections' });
+      expect(banner.compareDocumentPosition(tablist)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+  });
 });

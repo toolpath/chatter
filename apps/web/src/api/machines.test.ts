@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchMachine, forgetOpcuaCertificate, saveMachineUpdate, trustOpcuaCertificate } from './machines';
+import { fetchMachine, forgetOpcuaCertificate, saveMachineUpdate, trustOpcuaCertificate, trustSshHostKey } from './machines';
 
 function replyWith(status: number, body: string) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status, headers: { 'Content-Type': 'application/json' } })));
@@ -90,5 +90,32 @@ describe('the OPC UA certificate of a Siemens control', () => {
 
     expect(await fetchMachine('m1')).toEqual({ id: 'm1' });
     expect(lastCall()).toMatchObject({ method: 'GET', url: expect.stringContaining('/api/machine/m1') });
+  });
+});
+
+describe('the SSH host key of a HEIDENHAIN control', () => {
+  const HOST_KEY = `SHA256:${'A'.repeat(43)}`;
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('trusts exactly the host key that the Admin saw, and gives the new machine status', async () => {
+    replyWith(200, JSON.stringify({ id: 'm1', sshHostKey: HOST_KEY }));
+
+    const machine = await trustSshHostKey('m1', HOST_KEY);
+
+    const call = lastCall();
+    expect(call.url).toContain('/api/machine/m1/ssh/trust-host-key');
+    expect(call.method).toBe('POST');
+    expect(JSON.parse(String(call.body))).toEqual({ hostKey: HOST_KEY });
+    expect(machine).toEqual({ id: 'm1', sshHostKey: HOST_KEY });
+  });
+
+  it('gives the reason of the server when the host key changed again', async () => {
+    const reason = 'The host key of the control changed again. Chatter trusted nothing.';
+    replyWith(409, JSON.stringify({ error: reason }));
+
+    await expect(trustSshHostKey('m1', HOST_KEY)).rejects.toThrow(reason);
   });
 });
