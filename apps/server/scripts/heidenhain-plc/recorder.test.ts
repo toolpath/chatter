@@ -405,17 +405,6 @@ describe('PlcRecording', () => {
     expect(lines.some(line => line.includes('only reads'))).toBe(true);
   });
 
-  it('records at the interval until the signal stops it', async () => {
-    const recording = await start();
-    const stop = new AbortController();
-    const run = runRecording(recording, 5, stop.signal);
-    while (recording.sampleCount < 3) await new Promise(resolve => setTimeout(resolve, 5));
-    stop.abort();
-    await run;
-    await recording.stop();
-    expect(readdirSync(out).filter(file => file.endsWith('.bin')).length).toBeGreaterThanOrEqual(3);
-  });
-
   it('reads back a recording: the index, each sample, the lines and the events', async () => {
     const recording = await start();
     await recording.sample();
@@ -476,5 +465,48 @@ describe('readRecording', () => {
     writeSample(1, [3, 4]);
     writeSample(4, [7, 8]);
     expect(() => readRecording(folder)).toThrow('0003.bin is missing');
+  });
+});
+
+describe('runRecording', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A recording whose samples take `readMs` each */
+  const fakeRecording = (readMs: number) => {
+    const sample = vi.fn(() => (readMs === 0 ? Promise.resolve(null) : new Promise<null>(resolve => setTimeout(() => resolve(null), readMs))));
+    return { recording: { sample } as unknown as PlcRecording, sample };
+  };
+
+  it('takes a sample at once, then one at each interval, until the signal stops it', async () => {
+    vi.useFakeTimers();
+    const { recording, sample } = fakeRecording(0);
+    const stop = new AbortController();
+    const run = runRecording(recording, 1500, stop.signal);
+    await vi.advanceTimersByTimeAsync(1499);
+    expect(sample).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1501);
+    expect(sample).toHaveBeenCalledTimes(3);
+    stop.abort();
+    await run;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sample).toHaveBeenCalledTimes(3);
+  });
+
+  it('starts the next sample at once after a slow sample', async () => {
+    vi.useFakeTimers();
+    const { recording, sample } = fakeRecording(2000);
+    const stop = new AbortController();
+    const run = runRecording(recording, 1500, stop.signal);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(sample).toHaveBeenCalledTimes(2);
+    // Sample 2 ends at about 4000 ms, and sample 3 starts with no wait, not at 4000 + 1500 ms
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sample).toHaveBeenCalledTimes(3);
+    stop.abort();
+    await vi.advanceTimersByTimeAsync(2000);
+    await run;
+    expect(sample).toHaveBeenCalledTimes(3);
   });
 });
