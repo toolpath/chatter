@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { openLsv2Session, type Lsv2Session } from './lsv2Client.js';
-import { encodeAnswer, Lsv2Refused, u16 } from './lsv2Protocol.js';
-import { refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
+import { Lsv2Refused, u16 } from './lsv2Protocol.js';
+import { encodeAnswer, refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
 
 type Answer = Lsv2Answer;
 

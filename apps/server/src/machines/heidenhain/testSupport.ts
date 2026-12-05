@@ -2,11 +2,23 @@ import net from 'net';
 import type { Duplex } from 'stream';
 import ssh2 from 'ssh2';
 import type { AuthContext, Connection, ParsedKey, Server as SshServer } from 'ssh2';
-import { encodeAnswer, TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
+import { TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
 import { PLC_REGIONS } from './plcReads.js';
 import { hostKeyFingerprint } from './lsv2Transport.js';
 
 const { Server, utils } = ssh2;
+
+/**
+ * An answer of the control (T_xx or S_xx), for the fake controls of the tests. It cannot build a request.
+ * It lives here, not in lsv2Protocol.ts, so that the code of Chatter can build only the requests of encodeRequest.
+ */
+export function encodeAnswer(answer: string, payload: Buffer = Buffer.alloc(0)): Buffer {
+  if (!/^[TS]_[A-Z]{2}$/.test(answer)) throw new Error(`"${answer}" is not an LSV2 answer`);
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(payload.length, 0);
+  header.write(answer, 4, 'latin1');
+  return Buffer.concat([header, payload]);
+}
 
 /** Answers one telegram; null sends nothing */
 export type Lsv2Answer = (telegram: Telegram) => Buffer | null;

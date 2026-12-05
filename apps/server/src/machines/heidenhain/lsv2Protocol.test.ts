@@ -13,7 +13,6 @@ import {
   decodeProgramStatus,
   decodeSpindleTool,
   decodeVersion,
-  encodeAnswer,
   encodeRequest,
   isUnsupported,
   Lsv2Refused,
@@ -25,7 +24,7 @@ import {
   u16,
 } from './lsv2Protocol.js';
 import { PLC_READS } from './plcReads.js';
-import { hermleSystemParameters } from './testSupport.js';
+import { encodeAnswer, hermleSystemParameters } from './testSupport.js';
 
 /** The payloads below follow the layouts that pyLSV2 documents; the values are examples */
 const hex = (text: string) => Buffer.from(text.replace(/\s/g, ''), 'hex');

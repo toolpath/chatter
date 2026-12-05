@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Lsv2Connection } from './lsv2Client.js';
 import { openPlcReader, type Lsv2PlcReader } from './lsv2PlcReader.js';
-import { cString, encodeAnswer, Lsv2Refused, SET_BUFFER_COMMANDS, type PlcLayout, type Telegram } from './lsv2Protocol.js';
+import { cString, Lsv2Refused, SET_BUFFER_COMMANDS, type PlcLayout, type Telegram } from './lsv2Protocol.js';
 import { PLC_READS, type PlcRead } from './plcReads.js';
-import { hermleSystemParameters, hermleTnc7, HERMLE_PLC_LAYOUT, plcMemory, refuse, TestControl, type Lsv2Answer } from './testSupport.js';
+import { encodeAnswer, hermleSystemParameters, hermleTnc7, HERMLE_PLC_LAYOUT, plcMemory, refuse, TestControl, type Lsv2Answer } from './testSupport.js';
 
 const readNamed = (name: string): PlcRead => PLC_READS.find(read => read.name === name)!;
 const tool = readNamed('tool');

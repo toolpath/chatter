@@ -127,24 +127,14 @@ function checkPlcMemoryRequest(payload: Buffer): void {
 
 /**
  * A request to the control. This is the only way to build one: a command that is not in READ_ONLY_COMMANDS,
- * or a payload that could change the control, throws here.
+ * or a payload that could change the control, throws here. The fake controls of the tests build their answers
+ * in testSupport.ts, so no code of Chatter can build a telegram of another kind.
  */
 export function encodeRequest(command: string, payload: Buffer = Buffer.alloc(0)): Buffer {
   checkReadOnly(command, payload);
-  return frame(command, payload);
-}
-
-/** An answer of the control (T_xx or S_xx), for the fake controls of the tests. It cannot build a request. */
-export function encodeAnswer(answer: string, payload: Buffer = Buffer.alloc(0)): Buffer {
-  if (!/^[TS]_[A-Z]{2}$/.test(answer)) throw new Error(`"${answer}" is not an LSV2 answer`);
-  return frame(answer, payload);
-}
-
-function frame(command: string, payload: Buffer): Buffer {
-  const header = Buffer.alloc(HEADER_LENGTH);
-  header.writeUInt32BE(payload.length, 0);
-  header.write(command, 4, 'latin1');
-  return Buffer.concat([header, payload]);
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(payload.length, 0);
+  return Buffer.concat([length, Buffer.from(command, 'latin1'), payload]);
 }
 
 /**
