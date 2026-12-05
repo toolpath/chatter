@@ -15,6 +15,7 @@ import {
   decodeVersion,
   encodeRequest,
   isUnsupported,
+  LOGIN,
   Lsv2Refused,
   plcMemoryRequest,
   programFileName,
@@ -88,8 +89,10 @@ describe('TelegramReader', () => {
     const telegram = encodeAnswer('S_RI', hex('0004'));
     reader.push(telegram.subarray(0, 5));
     expect(reader.next()).toBeNull();
+    expect(reader.pendingBytes).toBe(5);
     reader.push(telegram.subarray(5));
     expect(reader.next()).toEqual({ command: 'S_RI', payload: hex('0004') });
+    expect(reader.pendingBytes).toBe(0);
   });
 
   it('refuses a payload length of more than 64 KB, which no control sends', () => {
@@ -131,6 +134,27 @@ const NOT_ALLOWED = [
 describe('the read-only guard of the encoder', () => {
   it('allows only the session commands and the reads that Chatter uses', () => {
     expect([...READ_ONLY_COMMANDS]).toEqual(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
+  });
+
+  it('allows only the logins INSPECT, DNC and PLCDEBUG in LOGIN', () => {
+    expect(Object.values(LOGIN)).toEqual(['INSPECT', 'DNC', 'PLCDEBUG']);
+  });
+
+  it('refuses every other name of the LSV2 form, A_AA to Z_ZZ', () => {
+    const allowed = new Set<string>(READ_ONLY_COMMANDS);
+    const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let refused = 0;
+    for (const first of letters) {
+      for (const second of letters) {
+        for (const third of letters) {
+          const command = `${first}_${second}${third}`;
+          if (allowed.has(command)) continue;
+          expect(() => encodeRequest(command), command).toThrow('not a read-only LSV2 command');
+          refused++;
+        }
+      }
+    }
+    expect(refused).toBe(26 ** 3 - READ_ONLY_COMMANDS.length);
   });
 
   it.each(NOT_ALLOWED)('refuses %s, with any payload', command => {
@@ -189,6 +213,36 @@ describe('plcMemoryRequest', () => {
 });
 
 describe('decodePlcLayout', () => {
+  /**
+   * The S_PR payload of the Hermle TNC7, written by hand from the field notes (2026-12-04), not by the encoder of the
+   * tests. For each region in the order of the decoder (markers, inputs, outputs, counters, timers, words, strings):
+   * [u32 first address][u32 count]; byte 56: the size of one string; bytes 98–99: the max block length (4088).
+   * TODO: after the next probe, replace it with the raw S_PR bytes of the real TNC7, so that the order is proven too.
+   */
+  const HERMLE_S_PR = hex(`
+    0000a836 00003a98   0000e2ce 000005db   0000e8a9 000005db   0000ee84 00000090
+    0000ef14 000003e8   00000040 00009c40   0000f2fc 000000c8
+    f0 ${'00'.repeat(41)} 0ff8 ${'00'.repeat(20)}`);
+  const HERMLE_LAYOUT = {
+    marker: { start: 43062, end: 58062 },
+    input: { start: 58062, end: 59561 },
+    output: { start: 59561, end: 61060 },
+    counter: { start: 61060, end: 61204 },
+    timer: { start: 61204, end: 62204 },
+    word: { start: 64, end: 40064 },
+    string: { start: 62204, end: 110204 },
+  };
+
+  it('reads the PLC memory regions of the Hermle TNC7 from its system parameters (120 bytes)', () => {
+    expect(HERMLE_S_PR.length).toBe(120);
+    expect(decodeMaxBlockLength(HERMLE_S_PR)).toBe(4088);
+    expect(decodePlcLayout(HERMLE_S_PR)).toEqual(HERMLE_LAYOUT);
+  });
+
+  it('reads the same regions from system parameters of 124 bytes', () => {
+    expect(decodePlcLayout(Buffer.concat([HERMLE_S_PR, hex('ffffffff')]))).toEqual(HERMLE_LAYOUT);
+  });
+
   it('reads the first address and the end of each PLC memory region from the system parameters', () => {
     expect(decodePlcLayout(hermleSystemParameters().subarray(8))).toEqual({
       marker: { start: 43062, end: 58062 },

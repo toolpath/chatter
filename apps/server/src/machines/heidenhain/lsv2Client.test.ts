@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { openLsv2Session, type Lsv2Session } from './lsv2Client.js';
 import { Lsv2Refused, u16 } from './lsv2Protocol.js';
-import { encodeAnswer, refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
+import { encodeAnswer, onlyReads, refuse, systemParameters, TestControl, tnc640, type Lsv2Answer } from './testSupport.js';
 
 type Answer = Lsv2Answer;
 
@@ -96,5 +96,39 @@ describe('openLsv2Session', () => {
     const port = await control.start();
     await control.stop();
     await expect(openLsv2Session({ host: '127.0.0.1', port, timeoutMs: 500 })).rejects.toThrow();
+  });
+});
+
+describe('a whole LSV2 session', () => {
+  it('sends only the logins, the telegram size and reads, through every read and a reconnect', async () => {
+    const control = new TestControl(tnc640({
+      'R_RI 24': () => encodeAnswer('S_RI', Buffer.concat([Buffer.alloc(4), Buffer.from('TNC:\\PART.h\0TNC:\\PART.h\0', 'latin1')])),
+      'R_RI 25': () => encodeAnswer('S_RI', Buffer.alloc(12)),
+      'R_RI 27': () => refuse(57),
+      'R_RI 51': () => encodeAnswer('S_RI', Buffer.alloc(8)),
+    }));
+    const port = await control.start();
+    try {
+      for (let connection = 0; connection < 2; connection++) {
+        const session = await openLsv2Session({ host: '127.0.0.1', port, timeoutMs: 1000 });
+        for (let poll = 0; poll < 3; poll++) {
+          await session.readExecMode();
+          await session.readProgramStatus();
+          await session.readProgramStack();
+          await session.readOverrides();
+          await session.readSpindleTool();
+          await session.readNcErrors();
+        }
+        session.close();
+      }
+      await control.closed();
+
+      expect(control.received.length).toBe(2 * (5 + 3 * 6));
+      expect(control.received.filter(telegram => !onlyReads(telegram))).toEqual([]);
+      expect(control.leftoverBytes).toBe(0);
+      expect(control.rawBytes).toBe(control.received.reduce((sum, telegram) => sum + 8 + telegram.payload.length, 0));
+    } finally {
+      await control.stop();
+    }
   });
 });

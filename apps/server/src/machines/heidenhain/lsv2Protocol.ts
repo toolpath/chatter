@@ -165,6 +165,11 @@ export class TelegramReader {
     return telegram;
   }
 
+  /** The bytes that make no whole telegram yet */
+  get pendingBytes(): number {
+    return this.buffered.length;
+  }
+
   clear(): void {
     this.buffered = Buffer.alloc(0);
   }

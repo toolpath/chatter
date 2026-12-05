@@ -2,8 +2,8 @@ import net from 'net';
 import type { Duplex } from 'stream';
 import ssh2 from 'ssh2';
 import type { AuthContext, Connection, ParsedKey, Server as SshServer } from 'ssh2';
-import { TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
-import { PLC_REGIONS } from './plcReads.js';
+import { SET_BUFFER_COMMANDS, TelegramReader, u16, type PlcLayout, type Telegram } from './lsv2Protocol.js';
+import { PLC_READS, PLC_REGIONS } from './plcReads.js';
 import { hostKeyFingerprint } from './lsv2Transport.js';
 
 const { Server, utils } = ssh2;
@@ -126,21 +126,58 @@ export function serveLsv2(stream: Duplex, answer: Lsv2Answer, received: Telegram
   stream.on('error', () => undefined);
 }
 
+const SIZE_CODES = new Set<number>(SET_BUFFER_COMMANDS.map(option => option.code));
+const LOGINS = new Set(['INSPECT\0', 'DNC\0', 'PLCDEBUG\0']);
+const READS = new Set(['R_VR', 'R_PR', 'R_RI']);
+
+/**
+ * True when the telegram only reads, or is a session command that changes nothing. This is the check of the tests,
+ * written apart from checkReadOnly (lsv2Protocol.ts), so that a fault in one does not hide in the other.
+ */
+export function onlyReads(telegram: Telegram): boolean {
+  const { command, payload } = telegram;
+  switch (command) {
+    case 'C_CC': return payload.length === 2 && SIZE_CODES.has(payload.readUInt16BE(0));
+    case 'A_LG': return LOGINS.has(payload.toString('latin1'));
+    case 'A_LO': return payload.length === 0 || LOGINS.has(payload.toString('latin1'));
+    case 'R_MB': return payload.length === 5 && payload[4] >= 1 && PLC_READS.some(read =>
+      payload.readUInt32BE(0) >= read.address && payload.readUInt32BE(0) + payload[4] <= read.address + read.length);
+    default: return READS.has(command);
+  }
+}
+
 /** A small LSV2 server on this computer. `answer` replies to each telegram; null sends nothing. */
 export class TestControl {
   readonly received: Telegram[] = [];
+  /** Every byte that came from the clients, also the bytes of no whole telegram */
+  rawBytes = 0;
   private server: net.Server | null = null;
   private readonly sockets = new Set<net.Socket>();
+  private readonly socketsClosed: Promise<void>[] = [];
+  private readonly readers = new Set<TelegramReader>();
   /** Split each answer in two writes, as TCP may */
   splitAnswers = true;
 
   constructor(private readonly answer: Lsv2Answer) {}
 
+  /** The bytes that came, but that make no whole telegram yet */
+  get leftoverBytes(): number {
+    return [...this.readers].reduce((sum, reader) => sum + reader.pendingBytes, 0);
+  }
+
+  /** Resolves when the control has seen each connection close */
+  async closed(): Promise<void> {
+    await Promise.all(this.socketsClosed);
+  }
+
   async start(): Promise<number> {
     this.server = net.createServer(socket => {
       this.sockets.add(socket);
+      this.socketsClosed.push(new Promise(resolve => socket.on('close', () => resolve())));
       const reader = new TelegramReader();
+      this.readers.add(reader);
       socket.on('data', chunk => {
+        this.rawBytes += chunk.length;
         reader.push(chunk);
         for (let telegram = reader.next(); telegram; telegram = reader.next()) {
           this.received.push(telegram);

@@ -1,13 +1,25 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { Lsv2Connection } from './lsv2Client.js';
 import { openPlcReader, type Lsv2PlcReader } from './lsv2PlcReader.js';
-import { cString, Lsv2Refused, SET_BUFFER_COMMANDS, type PlcLayout, type Telegram } from './lsv2Protocol.js';
+import { cString, Lsv2Refused, u16, type PlcLayout } from './lsv2Protocol.js';
 import { PLC_READS, type PlcRead } from './plcReads.js';
-import { encodeAnswer, hermleSystemParameters, hermleTnc7, HERMLE_PLC_LAYOUT, plcMemory, refuse, TestControl, type Lsv2Answer } from './testSupport.js';
+import {
+  encodeAnswer,
+  hermleSystemParameters,
+  hermleTnc7,
+  HERMLE_PLC_LAYOUT,
+  onlyReads,
+  plcMemory,
+  refuse,
+  systemParameters,
+  TestControl,
+  type Lsv2Answer,
+} from './testSupport.js';
 
 const readNamed = (name: string): PlcRead => PLC_READS.find(read => read.name === name)!;
 const tool = readNamed('tool');
 const running = readNamed('running');
+const words = readNamed('feedHoldWords');
 
 describe('openPlcReader', () => {
   let control: TestControl;
@@ -32,11 +44,18 @@ describe('openPlcReader', () => {
     return opened;
   }
 
-  /** Expect the call to throw, and the control to receive nothing for it */
+  /**
+   * Expect the call to throw, and the control to receive nothing for it. A barrier makes sure: after the refusal,
+   * an allowed request (the PLCDEBUG login) goes out and its answer comes back. A telegram of the refused call
+   * would have reached the control before the barrier.
+   */
   async function expectRefusedBeforeSending(call: () => Promise<unknown>, message: string): Promise<void> {
     const before = control.received.length;
     await expect(call()).rejects.toThrow(message);
-    expect(control.received.length).toBe(before);
+    await reader!.loginPlcDebug().catch(error => {
+      if (!(error instanceof Lsv2Refused)) throw error;
+    });
+    expect(control.commands().slice(before)).toEqual(['A_LG PLCDEBUG\0']);
   }
 
   it('logs in as INSPECT, reads the version and the PLC layout, and does not log in as PLCDEBUG by itself', async () => {
@@ -64,6 +83,61 @@ describe('openPlcReader', () => {
     const opened = await openAsPlcDebug();
     const read = await opened.readPlcMemory(tool.address + 10, 20);
     expect(read.bytes).toEqual(plcMemory().subarray(tool.address + 10, tool.address + 30));
+  });
+
+  it('reports an answer with no bytes as short', async () => {
+    const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_MB: () => encodeAnswer('S_MB') }));
+    expect(await opened.readPlcMemory(running.address, 1)).toEqual({ address: running.address, length: 1, bytes: Buffer.alloc(0), short: true });
+  });
+
+  it('closes the connection when the answer to R_MB is of another type', async () => {
+    const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_MB: () => encodeAnswer('S_RI', u16(4)) }));
+    await expect(opened.readPlcMemory(running.address, 1)).rejects.toThrow('expected S_MB, got S_RI');
+    expect(opened.isOpen).toBe(false);
+  });
+
+  it('rejects a read after close(), and sends nothing', async () => {
+    const opened = await openAsPlcDebug();
+    const before = control.received.length;
+    opened.close();
+    await expect(opened.readPlcMemory(running.address, 1)).rejects.toThrow('PLCDEBUG');
+    await control.closed();
+    expect(control.received.length).toBe(before);
+  });
+
+  it('closes the connection when the control refuses the INSPECT login', async () => {
+    control = new TestControl(hermleTnc7(plcMemory(), { 'A_LG INSPECT': () => refuse(49) }));
+    const port = await control.start();
+    await expect(openPlcReader({ host: '127.0.0.1', port, timeoutMs: 1000 })).rejects.toBeInstanceOf(Lsv2Refused);
+    await control.closed();
+    expect(control.commands()).toEqual(['A_LG INSPECT\0']);
+  });
+
+  describe('the PLC layout from R_PR', () => {
+    it('is null when the system parameters have a wrong length, and then every read is refused', async () => {
+      const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_PR: () => encodeAnswer('S_PR', Buffer.alloc(100)) }));
+      expect(opened.layout).toBeNull();
+      await expectRefusedBeforeSending(() => opened.readPlcMemory(running.address, 1), 'did not report');
+    });
+
+    it('refuses every read when the control reports no regions', async () => {
+      const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_PR: () => systemParameters(4088) }));
+      for (const read of PLC_READS) {
+        await expectRefusedBeforeSending(() => opened.readPlcMemory(read.address, 1), `${read.region} region`);
+      }
+    });
+
+    it('refuses the strings when the control reports a string size of 0', async () => {
+      const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_PR: () => systemParameters(4088, HERMLE_PLC_LAYOUT, 0) }));
+      await expectRefusedBeforeSending(() => opened.readPlcMemory(tool.address, 1), 'string region');
+      await expect(opened.readPlcMemory(running.address, 1)).resolves.toMatchObject({ short: false });
+    });
+
+    it('is kept when the control refuses the telegram size, and the reads work', async () => {
+      const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { C_CC: () => refuse(24) }));
+      expect(opened.layout).toEqual(HERMLE_PLC_LAYOUT);
+      await expect(opened.readPlcMemory(tool.address, tool.length)).resolves.toMatchObject({ short: false });
+    });
   });
 
   it('reports a short answer as short, and does not pad it', async () => {
@@ -131,6 +205,30 @@ describe('openPlcReader', () => {
       await expect(opened.readPlcMemory(tool.address, 1)).resolves.toMatchObject({ short: false });
     });
 
+    it('refuses a read before the start of the region that the control reported', async () => {
+      const lateStrings: PlcLayout = { ...HERMLE_PLC_LAYOUT, string: { start: tool.address + 1, end: tool.address + 1 + 10 * 240 } };
+      const lateWords: PlcLayout = { ...lateStrings, word: { start: words.address + 1, end: 40064 } };
+      const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_PR: () => hermleSystemParameters(lateWords) }));
+      await expectRefusedBeforeSending(() => opened.readPlcMemory(tool.address, tool.length), 'string region');
+      await expectRefusedBeforeSending(() => opened.readPlcMemory(words.address, 1), 'word region');
+      await expect(opened.readPlcMemory(words.address + 1, 1)).resolves.toMatchObject({ short: false });
+    });
+
+    it('allows a read that ends exactly at the end of the region, and refuses it when the region is 1 byte shorter', async () => {
+      const exact = await openAsPlcDebug(hermleTnc7(plcMemory(), {
+        R_PR: () => hermleSystemParameters({ ...HERMLE_PLC_LAYOUT, word: { start: 64, end: words.address + words.length } }),
+      }));
+      await expect(exact.readPlcMemory(words.address, words.length)).resolves.toMatchObject({ short: false });
+      exact.close();
+      await control.stop();
+
+      const short = await openAsPlcDebug(hermleTnc7(plcMemory(), {
+        R_PR: () => hermleSystemParameters({ ...HERMLE_PLC_LAYOUT, word: { start: 64, end: words.address + words.length - 1 } }),
+      }));
+      await expectRefusedBeforeSending(() => short.readPlcMemory(words.address, words.length), 'word region');
+      await expect(short.readPlcMemory(words.address, words.length - 1)).resolves.toMatchObject({ short: false });
+    });
+
     it('refuses every read when the control did not report its PLC layout', async () => {
       const opened = await openAsPlcDebug(hermleTnc7(plcMemory(), { R_PR: () => refuse(22) }));
       expect(opened.layout).toBeNull();
@@ -153,29 +251,14 @@ describe('Lsv2Connection', () => {
       await expect(connection.request('A_LG', cString(name), 'T_OK')).rejects.toThrow('is not allowed');
     }
     await expect(connection.request('C_MB', Buffer.alloc(5), 'T_OK')).rejects.toThrow('not a read-only');
-    expect(control.received).toEqual([]);
+    // A barrier: an allowed request and its answer. A refused telegram would have arrived before it.
+    await connection.request('R_VR', Buffer.alloc(0), 'S_VR');
+    expect(control.commands()).toEqual(['R_VR']);
     connection.close();
   });
 });
 
 describe('a whole PLC read session', () => {
-  const ALLOWED = new Set(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
-  const SIZE_CODES = new Set<number>(SET_BUFFER_COMMANDS.map(option => option.code));
-  const LOGINS = new Set(['INSPECT\0', 'DNC\0', 'PLCDEBUG\0']);
-
-  /** True when the telegram only reads, or is a session command that changes nothing */
-  function onlyReads(telegram: Telegram): boolean {
-    switch (telegram.command) {
-      case 'C_CC': return telegram.payload.length === 2 && SIZE_CODES.has(telegram.payload.readUInt16BE(0));
-      case 'A_LG': return LOGINS.has(telegram.payload.toString('latin1'));
-      case 'R_MB': return telegram.payload.length === 5 && PLC_READS.some(read =>
-        telegram.payload.readUInt32BE(0) >= read.address
-        && telegram.payload.readUInt32BE(0) + telegram.payload[4] <= read.address + read.length
-        && telegram.payload[4] >= 1);
-      default: return ALLOWED.has(telegram.command);
-    }
-  }
-
   it('sends only A_LG, A_LO, C_CC (telegram size), R_VR, R_PR, R_RI and R_MB of PLC_READS', async () => {
     const control = new TestControl(hermleTnc7());
     const port = await control.start();
@@ -192,10 +275,14 @@ describe('a whole PLC read session', () => {
       await reader.readPlcMemory(64, 255).catch(() => undefined);
       await reader.readPlcMemory(tool.address, 0).catch(() => undefined);
       reader.close();
+      await control.closed();
 
       expect(control.received.length).toBe(5 + 5 * PLC_READS.length);
       expect(control.received.filter(telegram => !onlyReads(telegram))).toEqual([]);
       expect(new Set(control.received.map(telegram => telegram.command))).toEqual(new Set(['A_LG', 'R_VR', 'R_PR', 'C_CC', 'R_MB']));
+      // Every byte that went out is in a telegram above: no part of a telegram, and nothing else
+      expect(control.leftoverBytes).toBe(0);
+      expect(control.rawBytes).toBe(control.received.reduce((sum, telegram) => sum + 8 + telegram.payload.length, 0));
     } finally {
       await control.stop();
     }
