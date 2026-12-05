@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_EDIT_FORM, editFormFromMachine, editFormToUpdate, ftpPasswordHint, opcuaPasswordHint, withoutPasswordChange } from './editForm';
+import {
+  EMPTY_EDIT_FORM, editFormFromMachine, editFormToUpdate, ftpPasswordHint, opcuaPasswordHint, sshSecretMustTypeAgain, withoutPasswordChange,
+} from './editForm';
 import { testMachine } from '../../test/testMachine';
 import type { MacroConfig } from '../../types';
 
@@ -179,5 +181,34 @@ describe('the HEIDENHAIN SSH tunnel in the edit form', () => {
   it('empties the typed secrets after a save', () => {
     const saved = withoutPasswordChange({ ...editFormFromMachine(tnc), sshPassword: 'pw', sshPrivateKey: 'KEY', forgetSshHostKey: true });
     expect(saved).toMatchObject({ sshPassword: '', sshPrivateKey: '', forgetSshHostKey: false, sshTunnel: true });
+  });
+});
+
+// The server refuses these saves (checkSavedPasswordsStay), so the form asks first
+describe('sshSecretMustTypeAgain', () => {
+  const saved = { ...EMPTY_EDIT_FORM, host: '192.168.1.80', sshTunnel: true, sshPort: 22 };
+
+  it('is true for a saved SSH secret after a new IP address or a new SSH port', () => {
+    expect(sshSecretMustTypeAgain({ ...saved, host: '192.168.1.99' }, saved, 'sshPassword', true)).toBe(true);
+    expect(sshSecretMustTypeAgain({ ...saved, sshPort: 2222 }, saved, 'sshPrivateKey', true)).toBe(true);
+    expect(sshSecretMustTypeAgain({ ...saved, sshPort: 2222 }, saved, 'sshPassphrase', true)).toBe(true);
+  });
+
+  it('is false when the secret is typed again or removed, or when none is saved', () => {
+    const moved = { ...saved, host: '192.168.1.99' };
+    expect(sshSecretMustTypeAgain({ ...moved, sshPassword: 'x' }, saved, 'sshPassword', true)).toBe(false);
+    expect(sshSecretMustTypeAgain({ ...moved, removeSshPrivateKey: true }, saved, 'sshPrivateKey', true)).toBe(false);
+    expect(sshSecretMustTypeAgain(moved, saved, 'sshPassphrase', false)).toBe(false);
+  });
+
+  it('is false after a change that keeps the SSH server: the SSH user, the LSV2 port, the FTP port, or spaces around the IP address', () => {
+    const form = { ...saved, sshUser: 'operator', lsv2Port: 19001, ftpPort: 2121, host: ' 192.168.1.80 ' };
+    expect(sshSecretMustTypeAgain(form, saved, 'sshPassword', true)).toBe(false);
+  });
+
+  it('looks only at the secret that it is asked about', () => {
+    const form = { ...saved, host: '192.168.1.99', sshPassword: 'x' };
+    expect(sshSecretMustTypeAgain(form, saved, 'sshPassword', true)).toBe(false);
+    expect(sshSecretMustTypeAgain(form, saved, 'sshPrivateKey', true)).toBe(true);
   });
 });

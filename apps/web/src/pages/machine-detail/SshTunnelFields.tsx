@@ -1,4 +1,4 @@
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, ReactNode } from 'react';
 import { Field, TextInput } from '../../components/ui/fields';
 
 /** The SSH tunnel values that the add form and the edit form share */
@@ -32,6 +32,8 @@ export interface SavedSshSettings {
   removePrivateKey: boolean;
   removePassphrase: boolean;
   forgetHostKey: boolean;
+  /** A new IP address or SSH port moves the saved secret: the server refuses the save until the user types it again or removes it */
+  mustTypeAgain: { password: boolean; privateKey: boolean; passphrase: boolean };
   toggle: (what: 'removePassword' | 'removePrivateKey' | 'removePassphrase' | 'forgetHostKey') => void;
 }
 
@@ -53,12 +55,48 @@ function secretHint(what: string, typed: string, saved: boolean | undefined, rem
   return `No ${what} is saved.`;
 }
 
+interface SecretHintProps {
+  what: 'password' | 'passphrase' | 'key';
+  typed: string;
+  hasSaved: boolean | undefined;
+  removing: boolean | undefined;
+  /** The same sentences as the refusal of the server (checkSavedPasswordsStay) */
+  mustTypeAgain: boolean | undefined;
+  onToggleRemove: (() => void) | undefined;
+  children?: ReactNode;
+}
+
+/** The hint of a secret box, with its Remove link. A secret that must be typed again is told in a live region, as for the FTP password. */
+function SecretHint({ what, typed, hasSaved, removing, mustTypeAgain, onToggleRemove, children }: SecretHintProps) {
+  return (
+    <>
+      <span aria-live="polite">
+        {mustTypeAgain && (
+          <span className="font-semibold text-primary-text">
+            {`Type the ${what} again. You changed the IP address or the SSH port. `
+              + `Chatter does not send a saved ${what} to a new address. To use no ${what}, click Remove ${what}.`}
+          </span>
+        )}
+      </span>
+      {!mustTypeAgain && secretHint(what, typed, hasSaved, removing)}{' '}
+      {children}
+      {hasSaved && onToggleRemove && (
+        <button type="button" className={LINK_CLASSES} onClick={onToggleRemove}>
+          {removing ? `Keep ${what}` : `Remove ${what}`}
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
  * "SSH tunnel (encrypted LSV2)": newer HEIDENHAIN controls answer LSV2 only through SSH.
  * The server never sends a saved password, key or passphrase back, so the boxes start empty.
  */
 export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }: SshTunnelFieldsProps) {
   const id = (name: string) => `${idPrefix}-ssh-${name}`;
+  // With the tunnel off, the boxes still show while a saved secret must be typed again, so the user can do it
+  const mustTypeAgain = saved ? Object.values(saved.mustTypeAgain).some(Boolean) : false;
 
   const readKeyFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -82,7 +120,7 @@ export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }:
       <p className="m-0 text-xs text-zinc-300">
         Turn this on when the control takes the connection on port 19000 but never answers: newer TNC software allows LSV2 only through SSH.
       </p>
-      {values.sshTunnel && (
+      {(values.sshTunnel || mustTypeAgain) && (
         <div className="grid grid-cols-[repeat(auto-fit,minmax(12.5rem,1fr))] gap-3.5">
           <Field id={id('user')} label="SSH username">
             <TextInput
@@ -107,14 +145,14 @@ export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }:
           <Field
             id={id('password')}
             label="SSH password (if the control takes one)"
-            hint={<>
-              {secretHint('password', values.sshPassword, saved?.hasPassword, saved?.removePassword)}{' '}
-              {saved?.hasPassword && (
-                <button type="button" className={LINK_CLASSES} onClick={() => saved.toggle('removePassword')}>
-                  {saved.removePassword ? 'Keep password' : 'Remove password'}
-                </button>
-              )}
-            </>}
+            hint={<SecretHint
+              what="password"
+              typed={values.sshPassword}
+              hasSaved={saved?.hasPassword}
+              removing={saved?.removePassword}
+              mustTypeAgain={saved?.mustTypeAgain.password}
+              onToggleRemove={saved && (() => saved.toggle('removePassword'))}
+            />}
           >
             <TextInput
               id={id('password')}
@@ -129,14 +167,14 @@ export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }:
           <Field
             id={id('passphrase')}
             label="Key passphrase (if the key has one)"
-            hint={<>
-              {secretHint('passphrase', values.sshPassphrase, saved?.hasPassphrase, saved?.removePassphrase)}{' '}
-              {saved?.hasPassphrase && (
-                <button type="button" className={LINK_CLASSES} onClick={() => saved.toggle('removePassphrase')}>
-                  {saved.removePassphrase ? 'Keep passphrase' : 'Remove passphrase'}
-                </button>
-              )}
-            </>}
+            hint={<SecretHint
+              what="passphrase"
+              typed={values.sshPassphrase}
+              hasSaved={saved?.hasPassphrase}
+              removing={saved?.removePassphrase}
+              mustTypeAgain={saved?.mustTypeAgain.passphrase}
+              onToggleRemove={saved && (() => saved.toggle('removePassphrase'))}
+            />}
           >
             <TextInput
               id={id('passphrase')}
@@ -152,15 +190,16 @@ export function SshTunnelFields({ idPrefix, values, onChange, saved, disabled }:
             id={id('key')}
             className="col-span-full"
             label="Private key"
-            hint={<>
-              {secretHint('key', values.sshPrivateKey, saved?.hasPrivateKey, saved?.removePrivateKey)}{' '}
+            hint={<SecretHint
+              what="key"
+              typed={values.sshPrivateKey}
+              hasSaved={saved?.hasPrivateKey}
+              removing={saved?.removePrivateKey}
+              mustTypeAgain={saved?.mustTypeAgain.privateKey}
+              onToggleRemove={saved && (() => saved.toggle('removePrivateKey'))}
+            >
               Paste the whole key, from -----BEGIN to -----END, or pick the key file. The key gives a shell on the control: use a key for Chatter only.{' '}
-              {saved?.hasPrivateKey && (
-                <button type="button" className={LINK_CLASSES} onClick={() => saved.toggle('removePrivateKey')}>
-                  {saved.removePrivateKey ? 'Keep key' : 'Remove key'}
-                </button>
-              )}
-            </>}
+            </SecretHint>}
           >
             <textarea
               id={id('key')}

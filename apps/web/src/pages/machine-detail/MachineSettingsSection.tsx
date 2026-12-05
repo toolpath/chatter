@@ -3,7 +3,7 @@ import { Button } from '../../components/ui/Button';
 import { Notice } from '../../components/ui/Notice';
 import type { Machine, MachineUpdate } from '../../types';
 import { editFormFromMachine, editFormToUpdate, withoutPasswordChange, type EditFormState } from './editForm';
-import EditMachineForm from './EditMachineForm';
+import EditMachineForm, { type SavedSshSecrets } from './EditMachineForm';
 
 interface MachineSettingsSectionProps {
   machine: Machine;
@@ -16,6 +16,7 @@ interface SavedSettings {
   form: EditFormState;
   hasFtpPassword: boolean;
   hasOpcuaPassword: boolean;
+  hasSshSecrets: SavedSshSecrets;
 }
 
 function savedSettingsOf(machine: Machine): SavedSettings {
@@ -23,6 +24,11 @@ function savedSettingsOf(machine: Machine): SavedSettings {
     form: editFormFromMachine(machine),
     hasFtpPassword: machine.hasFtpPassword ?? false,
     hasOpcuaPassword: machine.type === 'siemens' ? machine.hasOpcuaPassword ?? false : false,
+    hasSshSecrets: {
+      sshPassword: machine.type === 'heidenhain' && (machine.hasSshPassword ?? false),
+      sshPrivateKey: machine.type === 'heidenhain' && (machine.hasSshPrivateKey ?? false),
+      sshPassphrase: machine.type === 'heidenhain' && (machine.hasSshPassphrase ?? false),
+    },
   };
 }
 
@@ -33,6 +39,11 @@ function savedSettingsAfter(form: EditFormState, before: SavedSettings): SavedSe
     form: withoutPasswordChange(form),
     hasFtpPassword: has(form.ftpPassword, form.removeFtpPassword, before.hasFtpPassword),
     hasOpcuaPassword: has(form.opcuaPassword, form.removeOpcuaPassword, before.hasOpcuaPassword),
+    hasSshSecrets: {
+      sshPassword: has(form.sshPassword, form.removeSshPassword, before.hasSshSecrets.sshPassword),
+      sshPrivateKey: has(form.sshPrivateKey, form.removeSshPrivateKey, before.hasSshSecrets.sshPrivateKey),
+      sshPassphrase: has(form.sshPassphrase, form.removeSshPassphrase, before.hasSshSecrets.sshPassphrase),
+    },
   };
 }
 
@@ -79,6 +90,7 @@ export function MachineSettingsSection({ machine, onUpdate }: MachineSettingsSec
         machine={machine}
         hasFtpPassword={saved.hasFtpPassword}
         hasOpcuaPassword={saved.hasOpcuaPassword}
+        hasSshSecrets={saved.hasSshSecrets}
         saved={saved.form}
         form={form}
         setForm={setForm}

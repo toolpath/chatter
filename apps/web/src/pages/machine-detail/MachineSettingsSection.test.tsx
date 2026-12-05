@@ -27,6 +27,19 @@ const undo = () => fireEvent.click(screen.getByRole('button', { name: 'Undo chan
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const ftpPassword = () => screen.getByLabelText('FTP password');
 const opcuaPassword = () => screen.getByLabelText('OPC UA password');
+const SSH_PASSWORD_AGAIN = 'Type the password again. You changed the IP address or the SSH port. '
+  + 'Chatter does not send a saved password to a new address. To use no password, click Remove password.';
+const SSH_KEY_AGAIN = 'Type the key again. You changed the IP address or the SSH port. '
+  + 'Chatter does not send a saved key to a new address. To use no key, click Remove key.';
+const SSH_PASSPHRASE_AGAIN = 'Type the passphrase again. You changed the IP address or the SSH port. '
+  + 'Chatter does not send a saved passphrase to a new address. To use no passphrase, click Remove passphrase.';
+const sshPassword = () => screen.getByLabelText('SSH password (if the control takes one)');
+const sshKey = () => screen.getByLabelText('Private key');
+const sshPassphrase = () => screen.getByLabelText('Key passphrase (if the key has one)');
+const heidenhain = (overrides: Partial<Machine> = {}) => testMachine({
+  type: 'heidenhain', lsv2Port: 19000, sshTunnel: true, sshUser: 'user', sshPort: 22,
+  hasSshPassword: true, hasSshPrivateKey: true, hasSshPassphrase: true, sshHostKey: 'SHA256:saved', ...overrides,
+} as never);
 const siemens = (overrides: Partial<Machine> = {}) => testMachine({ type: 'siemens', opcuaPort: 4840, ...overrides } as never);
 
 describe('MachineSettingsSection', () => {
@@ -286,6 +299,84 @@ describe('MachineSettingsSection', () => {
       type('OPC UA port', '4841');
 
       expect(screen.queryByText(OPCUA_AGAIN)).not.toBeInTheDocument();
+    });
+  });
+
+  // The server refuses these saves with "Type the SSH password again" (checkSavedPasswordsStay), so the form tells it first
+  describe('a HEIDENHAIN machine with saved SSH secrets', () => {
+    it('asks for each saved SSH secret again after a change of the IP address', () => {
+      renderSection(heidenhain());
+
+      type('IP address', NEW_HOST);
+
+      expect(sshPassword()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSWORD_AGAIN));
+      expect(sshKey()).toHaveAccessibleDescription(expect.stringContaining(SSH_KEY_AGAIN));
+      expect(sshPassphrase()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSPHRASE_AGAIN));
+      expect(screen.getByText(SSH_KEY_AGAIN)).toHaveClass('text-primary-text');
+      expect(screen.getByText(SSH_KEY_AGAIN).closest('[aria-live="polite"]')).not.toBeNull();
+    });
+
+    it('asks after a change of the SSH port, and not after a change of the LSV2 port or the SSH user', () => {
+      renderSection(heidenhain());
+
+      type('LSV2 port', '19001');
+      type('SSH username', 'operator');
+      expect(screen.queryByText(SSH_PASSWORD_AGAIN)).not.toBeInTheDocument();
+
+      type('SSH port', '2222');
+      expect(sshPassword()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSWORD_AGAIN));
+    });
+
+    it('stops asking for a secret when the user types it or removes it', () => {
+      renderSection(heidenhain());
+
+      type('IP address', NEW_HOST);
+      type('SSH password (if the control takes one)', 'new-secret');
+      fireEvent.click(screen.getByRole('button', { name: 'Remove key' }));
+
+      expect(screen.queryByText(SSH_PASSWORD_AGAIN)).not.toBeInTheDocument();
+      expect(screen.queryByText(SSH_KEY_AGAIN)).not.toBeInTheDocument();
+      expect(sshPassphrase()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSPHRASE_AGAIN));
+    });
+
+    it('does not ask for a secret that is not saved', () => {
+      renderSection(heidenhain({ hasSshPassword: false, hasSshPassphrase: false }));
+
+      type('IP address', NEW_HOST);
+
+      expect(screen.queryByText(SSH_PASSWORD_AGAIN)).not.toBeInTheDocument();
+      expect(screen.queryByText(SSH_PASSPHRASE_AGAIN)).not.toBeInTheDocument();
+      expect(sshKey()).toHaveAccessibleDescription(expect.stringContaining(SSH_KEY_AGAIN));
+    });
+
+    it('shows the SSH boxes while a secret must be typed again, also when the tunnel is off', () => {
+      renderSection(heidenhain({ sshTunnel: false, hasSshPrivateKey: false, hasSshPassphrase: false }));
+      expect(screen.queryByLabelText('SSH password (if the control takes one)')).not.toBeInTheDocument();
+
+      type('IP address', NEW_HOST);
+
+      expect(sshPassword()).toHaveAccessibleDescription(expect.stringContaining(SSH_PASSWORD_AGAIN));
+    });
+
+    it('does not ask after a save that removes the secret, before the new machine status comes', async () => {
+      renderSection(heidenhain({ hasSshPrivateKey: false, hasSshPassphrase: false }), vi.fn().mockResolvedValue(true));
+
+      fireEvent.click(screen.getByRole('button', { name: 'Remove password' }));
+      await saveAccepted();
+      type('IP address', NEW_HOST);
+
+      expect(screen.queryByText(SSH_PASSWORD_AGAIN)).not.toBeInTheDocument();
+      expect(sshPassword()).toHaveAccessibleDescription(expect.stringContaining('No password is saved.'));
+    });
+
+    it('asks after a save that adds the first key, before the new machine status comes', async () => {
+      renderSection(heidenhain({ hasSshPassword: false, hasSshPrivateKey: false, hasSshPassphrase: false }), vi.fn().mockResolvedValue(true));
+
+      type('Private key', 'KEY');
+      await saveAccepted();
+      type('IP address', NEW_HOST);
+
+      expect(sshKey()).toHaveAccessibleDescription(expect.stringContaining(SSH_KEY_AGAIN));
     });
   });
 });

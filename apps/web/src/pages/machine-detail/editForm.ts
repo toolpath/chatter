@@ -209,32 +209,52 @@ export interface PasswordHint {
   mustTypeAgain: boolean;
 }
 
-type PasswordPort = 'ftpPort' | 'opcuaPort';
+type PasswordPort = 'ftpPort' | 'opcuaPort' | 'sshPort';
 
 /**
  * The server sends a saved password only to the address where the user saved it (checkSavedPasswordsStay).
  * The rule is in the shared package (mustTypePasswordAgain), and the server uses it too.
- * The server removes the spaces around the IP address. The text has the same sentences as the refusal of the server.
+ * The server removes the spaces around the IP address.
  */
-function passwordHint(form: EditFormState, saved: EditFormState, hasSavedPassword: boolean, port: PasswordPort): PasswordHint {
+function movesSavedPassword(form: EditFormState, saved: EditFormState, hasSavedPassword: boolean, port: PasswordPort, isPasswordSent: boolean): boolean {
+  return mustTypePasswordAgain({
+    hasSavedPassword,
+    isPasswordSent,
+    saved: { host: saved.host.trim(), port: saved[port] },
+    // An empty IP address is no new address: the server refuses it with "Host is required" first
+    change: { host: form.host.trim() || undefined, port: form[port] },
+  });
+}
+
+/** The text has the same sentences as the refusal of the server */
+function passwordHint(form: EditFormState, saved: EditFormState, hasSavedPassword: boolean, port: 'ftpPort' | 'opcuaPort'): PasswordHint {
   const [newPassword, remove, portName] = port === 'ftpPort'
     ? [form.ftpPassword, form.removeFtpPassword, 'FTP port']
     : [form.opcuaPassword, form.removeOpcuaPassword, 'OPC UA port'];
   const hint = (text: string, mustTypeAgain = false) => ({ text, mustTypeAgain });
   if (newPassword !== '') return hint('This new password is saved when you click Save changes.');
   if (remove) return hint('The saved password is removed when you click Save changes.');
-  if (mustTypePasswordAgain({
-    hasSavedPassword,
-    isPasswordSent: false,
-    saved: { host: saved.host.trim(), port: saved[port] },
-    // An empty IP address is no new address: the server refuses it with "Host is required" first
-    change: { host: form.host.trim() || undefined, port: form[port] },
-  })) {
+  if (movesSavedPassword(form, saved, hasSavedPassword, port, false)) {
     return hint(`Type the password again. You changed the IP address or the ${portName}. `
       + 'Chatter does not send a saved password to a new address. To use no password, click Remove password.', true);
   }
   if (hasSavedPassword) return hint('A password is saved. Leave this empty to keep it.');
   return hint('No password is saved.');
+}
+
+/** A secret of the SSH tunnel of a HEIDENHAIN machine */
+export type SshSecret = 'sshPassword' | 'sshPrivateKey' | 'sshPassphrase';
+
+const REMOVE_SSH_SECRET = {
+  sshPassword: 'removeSshPassword',
+  sshPrivateKey: 'removeSshPrivateKey',
+  sshPassphrase: 'removeSshPassphrase',
+} as const;
+
+/** True when the form moves a saved SSH secret to a new IP address or SSH port, and does not type it again or remove it */
+export function sshSecretMustTypeAgain(form: EditFormState, saved: EditFormState, secret: SshSecret, hasSavedSecret: boolean): boolean {
+  const isSent = form[secret] !== '' || form[REMOVE_SSH_SECRET[secret]];
+  return movesSavedPassword(form, saved, hasSavedSecret, 'sshPort', isSent);
 }
 
 /** `saved`: the form as the server has it, to find a new address */

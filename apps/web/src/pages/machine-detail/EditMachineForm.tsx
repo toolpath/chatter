@@ -6,7 +6,9 @@ import { Notice } from '../../components/ui/Notice';
 import { AGENT_MAKERS } from '../../machines/machineStatus';
 import type { MacroConfig, Machine, OpcUaSecurity } from '../../types';
 import { DEFAULT_MTCONNECT_PORT, opcuaSecurityWarning } from '../../types';
-import { DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, type EditFormState, type PasswordHint } from './editForm';
+import {
+  DEFAULT_PORTS, ftpPasswordHint, opcuaPasswordHint, sshSecretMustTypeAgain, type EditFormState, type PasswordHint, type SshSecret,
+} from './editForm';
 import { TrustedCertificate } from './opcuaCertificate';
 import { SshTunnelFields, type SavedSshSettings, type SshTunnelValues } from './SshTunnelFields';
 
@@ -17,11 +19,18 @@ interface EditMachineFormProps {
   hasFtpPassword: boolean;
   /** The same for the OPC UA password of a Siemens machine */
   hasOpcuaPassword?: boolean;
+  /** The same for the SSH secrets of a HEIDENHAIN machine */
+  hasSshSecrets?: SavedSshSecrets;
   /** The settings as the server has them. A new address there needs each saved password again. */
   saved: EditFormState;
   form: EditFormState;
   setForm: Dispatch<SetStateAction<EditFormState>>;
 }
+
+/** Which SSH secrets the server keeps for a HEIDENHAIN machine (never the secrets) */
+export type SavedSshSecrets = Record<SshSecret, boolean>;
+
+const NO_SSH_SECRETS: SavedSshSecrets = { sshPassword: false, sshPrivateKey: false, sshPassphrase: false };
 
 type FieldSetter = (field: keyof EditFormState, value: string | number | boolean) => void;
 
@@ -43,7 +52,9 @@ function removeAt<T>(list: T[], index: number): T[] {
 }
 
 /** The settings of a machine. Each machine type shows its own fields. */
-function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, saved, form, setForm }: EditMachineFormProps) {
+function EditMachineForm({
+  machine, hasFtpPassword, hasOpcuaPassword = false, hasSshSecrets = NO_SSH_SECRETS, saved, form, setForm,
+}: EditMachineFormProps) {
   const machineType = machine.type;
   // The same rule as the server, so the user sees the warning before the save
   const securityWarning = opcuaSecurityWarning(form);
@@ -88,7 +99,7 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
           idPrefix="edit"
           values={form}
           onChange={(field: keyof SshTunnelValues, value) => setForm(prev => ({ ...prev, [field]: value }))}
-          saved={savedSshSettings(form, setField, machine)}
+          saved={savedSshSettings({ form, saved, hasSshSecrets, setField, machine })}
         />
       )}
       {machineType === 'siemens' && (
@@ -136,24 +147,38 @@ function EditMachineForm({ machine, hasFtpPassword, hasOpcuaPassword = false, sa
   );
 }
 
-/** The saved SSH secrets and host key of a HEIDENHAIN machine (never the secrets), with the Remove and Forget switches of the form */
-function savedSshSettings(form: EditFormState, setField: FieldSetter, machine: Machine): SavedSshSettings {
-  const saved = machine.type === 'heidenhain' ? machine : undefined;
+/**
+ * The saved SSH secrets and host key of a HEIDENHAIN machine (never the secrets), with the Remove and Forget switches of the form.
+ * A new IP address or SSH port needs each saved secret again, as the server says (checkSavedPasswordsStay).
+ */
+function savedSshSettings({ form, saved, hasSshSecrets, setField, machine }: {
+  form: EditFormState;
+  saved: EditFormState;
+  hasSshSecrets: SavedSshSecrets;
+  setField: FieldSetter;
+  machine: Machine;
+}): SavedSshSettings {
   const flags = {
     removePassword: 'removeSshPassword',
     removePrivateKey: 'removeSshPrivateKey',
     removePassphrase: 'removeSshPassphrase',
     forgetHostKey: 'forgetSshHostKey',
   } as const;
+  const mustTypeAgain = (secret: SshSecret) => sshSecretMustTypeAgain(form, saved, secret, hasSshSecrets[secret]);
   return {
-    hasPassword: saved?.hasSshPassword ?? false,
-    hasPrivateKey: saved?.hasSshPrivateKey ?? false,
-    hasPassphrase: saved?.hasSshPassphrase ?? false,
-    hostKey: saved?.sshHostKey ?? '',
+    hasPassword: hasSshSecrets.sshPassword,
+    hasPrivateKey: hasSshSecrets.sshPrivateKey,
+    hasPassphrase: hasSshSecrets.sshPassphrase,
+    hostKey: machine.type === 'heidenhain' ? machine.sshHostKey ?? '' : '',
     removePassword: form.removeSshPassword,
     removePrivateKey: form.removeSshPrivateKey,
     removePassphrase: form.removeSshPassphrase,
     forgetHostKey: form.forgetSshHostKey,
+    mustTypeAgain: {
+      password: mustTypeAgain('sshPassword'),
+      privateKey: mustTypeAgain('sshPrivateKey'),
+      passphrase: mustTypeAgain('sshPassphrase'),
+    },
     toggle: what => setField(flags[what], !form[flags[what]]),
   };
 }
