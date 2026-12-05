@@ -84,10 +84,23 @@ When the window shows, click **Allow always**. Chatter connects at its next try.
 
 The control proves who it is with its SSH host key. At the first connection, Chatter saves the key's fingerprint
 (`SHA256:...`) and shows it in the settings. After that, Chatter refuses a control that shows another key, and the
-machine page says "The SSH host key of the control changed". That happens after the control's software was
-reinstalled or the control was replaced, but it can also mean that another device answers on its address.
-When you know why it changed, an admin clicks **Forget host key** in the settings and saves: the next connection
-saves the new key.
+machine page shows the box **SSH host key changed**, with the fingerprint of the key that the control shows now.
+That happens after the control's software was reinstalled or the control was replaced, but it can also mean that
+another device answers on its address. Chatter does not send the SSH login to that device.
+
+When you know why it changed, an Admin trusts the new key:
+
+1. Compare the fingerprint in the box with the host key of the control.
+2. Click **Trust new host key**. The confirm box shows the fingerprint again.
+3. If the fingerprint is the same, click **Trust this host key**. If not, click **Cancel**.
+
+Chatter trusts only the fingerprint that the box shows, and only when the control shows that key now. If the key changed
+again, Chatter trusts nothing and shows "The host key of the control changed again". Check the new fingerprint.
+When Chatter trusts the key, it connects at once. The audit log records who trusted which key.
+The API is `POST /api/machine/<machine ID>/ssh/trust-host-key` with `{"hostKey":"SHA256:..."}`.
+
+An Admin can also click **Forget host key** in the settings and save. Then the next connection trusts the key that
+it gets, from any device at the address, and sends the SSH login to it. So use **Trust new host key** when you can.
 
 When you change the IP address or the SSH port of the machine, Chatter also forgets the saved host key, because a
 different device can answer there. The next connection saves the key of the device at the new address. Chatter does

@@ -81,6 +81,10 @@ For the SSH tunnel it also takes `sshTunnel` (true or false, default false), `ss
 - Replies give `sshHostKey`: the fingerprint of the control's SSH host key that Chatter saved at the first connection.
   An update with `"sshHostKey": ""` forgets it; the server takes no other value. An update that changes `host` or `sshPort`
   also forgets it.
+- When the control shows a different host key, replies also give `sshHostKeyChanged: { presentedHostKey }`, and Chatter
+  does not log in. An Admin trusts exactly that key with `POST /api/machine/:id/ssh/trust-host-key` and the body
+  `{ "hostKey": "SHA256:..." }`. The reply is the new machine status. When the control shows a different key again,
+  or no new key, the reply is `409` and Chatter trusts nothing.
 See [HEIDENHAIN machines](../guide/heidenhain.md).
 
 ## Find machines (Admin)
