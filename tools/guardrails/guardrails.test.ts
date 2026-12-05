@@ -17,7 +17,17 @@ import {
   type OpenedPorts,
 } from './composePorts';
 import { anchorsOf, docsLinksIn, docsPageFile, headingLinksIn } from './docsLinks';
-import { readOnlyCommandsIn, readOnlyViolations } from './heidenhainReadOnly';
+import {
+  CONNECTION_FILE,
+  constantIn,
+  isConnectorSource,
+  loginNamesIn,
+  readOnlyCommandsIn,
+  readOnlyViolations,
+  SSH_CLIENT_METHODS,
+  TEST_SUPPORT_FILE,
+  TRANSPORT_FILE,
+} from './heidenhainReadOnly';
 
 const ROOT = join(import.meta.dirname, '../..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
@@ -129,20 +139,31 @@ describe('HEIDENHAIN read-only', () => {
   // The test files are not checked: the refusal tests must name the commands that the encoder refuses,
   // and a test file never runs in Chatter. testSupport.ts (the fake control) is checked.
   const folder = 'apps/server/src/machines/heidenhain';
-  const sources = (readdirSync(join(ROOT, folder), { recursive: true }) as string[])
-    .filter(file => file.endsWith('.ts') && !file.endsWith('.test.ts'));
+  const sources = (readdirSync(join(ROOT, folder), { recursive: true }) as string[]).filter(isConnectorSource);
+  const protocol = read(`${folder}/lsv2Protocol.ts`);
 
   it('finds the source files of the connector', () => {
-    expect(sources).toEqual(expect.arrayContaining(['lsv2Protocol.ts', 'lsv2Client.ts', 'lsv2PlcReader.ts', 'plcReads.ts', 'testSupport.ts']));
+    expect(sources).toEqual(expect.arrayContaining(['lsv2Protocol.ts', CONNECTION_FILE, TRANSPORT_FILE, 'lsv2PlcReader.ts', 'plcReads.ts', TEST_SUPPORT_FILE]));
   });
 
-  it.each(sources)('%s has no write-type LSV2 command, no SSH command or file transfer, and no file write', file => {
-    expect(readOnlyViolations(read(`${folder}/${file}`))).toEqual([]);
+  it.each(sources)('%s has no write-type LSV2 command, no write to a file or stream, and only the allowed SSH calls', file => {
+    expect(readOnlyViolations(file, read(`${folder}/${file}`))).toEqual([]);
   });
 
   it('lets the encoder send only the reads and the session commands', () => {
     // To add a command here, make sure that it only reads, and say why in the pull request
-    expect(readOnlyCommandsIn(read(`${folder}/lsv2Protocol.ts`))).toEqual(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
+    expect(readOnlyCommandsIn(protocol)).toEqual(['A_LG', 'A_LO', 'C_CC', 'R_VR', 'R_PR', 'R_RI', 'R_MB']);
+    expect(constantIn(protocol, 'ALLOWED_COMMANDS')).toBe('new Set<string>(READ_ONLY_COMMANDS)');
+  });
+
+  it('lets the encoder log in only as INSPECT, DNC and PLCDEBUG, with no password', () => {
+    expect(loginNamesIn(protocol)).toEqual(['INSPECT', 'DNC', 'PLCDEBUG']);
+    expect(constantIn(protocol, 'ALLOWED_LOGINS')).toBe('new Set<string>(Object.values(LOGIN).map(name => `${name}\\0`))');
+  });
+
+  it('lets the SSH tunnel only connect, forward the LSV2 port and close', () => {
+    // No exec, shell, subsys or sftp. A read-only SFTP logbook reader would add sftp here (see heidenhainReadOnly.ts)
+    expect(SSH_CLIENT_METHODS).toEqual({ connect: null, forwardOut: null, on: null, end: null, destroy: null });
   });
 });
 
