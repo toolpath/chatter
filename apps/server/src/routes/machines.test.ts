@@ -274,8 +274,8 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
 
       expect(res.status).toBe(400);
       expect(await errorOf(res)).toBe('Type the SSH password and the SSH private key and the SSH key passphrase again. '
-        + 'You changed the IP address or a port. Chatter does not send a saved password to a new address. '
-        + 'To use no password, click Remove password.');
+        + 'You changed the IP address or a port. Chatter does not send a saved password, key or passphrase to a new address. '
+        + 'To use no password, key or passphrase, click Remove password, Remove key or Remove passphrase.');
       expect(savedRow('heidenhain', id)).toMatchObject({
         host: HOST, ssh_password: SAVED_PASSWORD, ssh_private_key: KEY, ssh_passphrase: SAVED_PASSWORD,
       });
@@ -299,8 +299,21 @@ describe('PUT /api/machine/:id and the saved passwords', () => {
       const res = await update(id, { host: NEW_HOST, sshPrivateKey: NEW_KEY });
 
       expect(res.status).toBe(400);
-      expect(await errorOf(res)).toMatch(/^Type the SSH key passphrase again\. /);
+      expect(await errorOf(res)).toBe('Type the SSH key passphrase again. '
+        + 'You changed the IP address or a port. Chatter does not send a saved passphrase to a new address. '
+        + 'To use no passphrase, click Remove passphrase.');
       expect(savedRow('heidenhain', id)).toMatchObject({ host: HOST, ssh_private_key: KEY });
+    });
+
+    it('names the FTP password and the SSH key, and both Remove buttons, when both are saved', async () => {
+      const id = await addMachine({ ...TNC, ftpPassword: SAVED_PASSWORD, sshPrivateKey: KEY });
+
+      const res = await update(id, { host: NEW_HOST });
+
+      expect(res.status).toBe(400);
+      expect(await errorOf(res)).toBe('Type the FTP password and the SSH private key again. '
+        + 'You changed the IP address or a port. Chatter does not send a saved password or key to a new address. '
+        + 'To use no password or key, click Remove password or Remove key.');
     });
 
     it('saves a new IP address and SSH port when each saved SSH secret comes again or is removed', async () => {

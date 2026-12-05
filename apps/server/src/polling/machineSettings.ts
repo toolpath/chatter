@@ -253,9 +253,17 @@ export function checkSavedPasswordsStay(connector: BaseMachineConnector, updates
   }
   const missing = secrets.filter(([, isMoved]) => isMoved).map(([name]) => name);
   if (missing.length === 0) return;
+  // The last word of each name is the kind (password, key, passphrase), and the form has a Remove button for each kind
+  const kinds = [...new Set(missing.map(name => name.slice(name.lastIndexOf(' ') + 1)))];
+  const what = orList(kinds);
   throw new PasswordNeededError(`Type the ${missing.join(' and the ')} again. `
-    + 'You changed the IP address or a port. Chatter does not send a saved password to a new address. '
-    + 'To use no password, click Remove password.');
+    + `You changed the IP address or a port. Chatter does not send a saved ${what} to a new address. `
+    + `To use no ${what}, click ${orList(kinds.map(kind => `Remove ${kind}`))}.`);
+}
+
+/** "a", "a or b", "a, b or c" */
+function orList(items: string[]): string {
+  return items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} or ${items.at(-1)}`;
 }
 
 /** An empty FTP password removes the saved one. A missing one keeps it. */
